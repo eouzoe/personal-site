@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !contains(fromJSON('["main","nightly","canary","dev"]'), github.ref_name) }}
 permissions:
   contents: read
 env:
@@ -36,6 +36,7 @@ jobs:
           fi
           echo "category=$cat" >> "$GITHUB_OUTPUT"
   fast:
+    needs: prcheck
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -56,6 +57,7 @@ jobs:
         run: nix-build --extra-experimental-features 'nix-command flakes ca-derivations' -A vm vm-image.nix -o result-vm
       - run: if git ls-files | grep -E '__pycache__|\.pyc$|sub_test|site_verify_|^target/|^dist/'; then exit 1; fi
   native:
+    needs: prcheck
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -85,6 +87,7 @@ jobs:
       - run: rustup toolchain install nightly-2026-12-21
       - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install 1.100.1-x86_64-unknown-linux-gnu && /tmp/verus/verus-x86-linux/verus formal/verify.rs
   display:
+    needs: prcheck
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -139,7 +142,7 @@ jobs:
     if: needs.prcheck.outputs.category == 'formal' || github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    continue-on-error: ${{ github.ref_name != 'canary' && github.ref_name != 'nightly' }}
+    continue-on-error: ${{ !(github.ref_name == 'canary' || github.ref_name == 'nightly' || github.ref_name == 'main' || needs.prcheck.outputs.category == 'formal') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

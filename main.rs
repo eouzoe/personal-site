@@ -1879,7 +1879,7 @@ fn changelog_group(title: &str) -> Option<&'static str> {
 }
 
 fn changelog_cmd() -> ! {
-    let last_tag = git_out(&["describe", "--tags", "--abbrev=0"]);
+    let last_tag = git_out(&["describe", "--tags", "--abbrev=0", "HEAD^"]);
     let range = match last_tag.as_deref().filter(|t| !t.is_empty()) {
         Some(tag) => format!("{tag}..HEAD"),
         None => "HEAD".to_string(),

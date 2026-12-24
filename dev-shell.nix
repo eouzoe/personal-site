@@ -1,9 +1,9 @@
 let
   lib = import ./pkgs.nix { };
-  inherit (lib) pkgs toolchain;
+  inherit (lib) pkgs toolchainWasm;
 in
 pkgs.mkShell {
-  packages = [ toolchain ];
+  packages = [ toolchainWasm pkgs.wasm-bindgen-cli ];
   SOURCE_DATE_EPOCH = "0";
 }
 

@@ -1562,6 +1562,9 @@ fn prcheck(base: &str) -> ! {
             counted.len(),
             cats.first().unwrap_or(&"none")
         );
+        if env::args().any(|a| a == "--emit-category") {
+            println!("{}", cats.first().unwrap_or(&"none"));
+        }
         exit(0);
     }
     for e in &errs {
@@ -1570,10 +1573,145 @@ fn prcheck(base: &str) -> ! {
     exit(1);
 }
 
+struct Claim {
+    id: String,
+    level: u32,
+    kind: String,
+    cmd: String,
+    residual: String,
+}
+
+fn parse_claims(text: &str) -> Vec<Claim> {
+    let mut out: Vec<Claim> = Vec::new();
+    let mut cur: Option<Claim> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if t == "[[claim]]" {
+            if let Some(c) = cur.take() {
+                out.push(c);
+            }
+            cur = Some(Claim {
+                id: String::new(),
+                level: 0,
+                kind: String::new(),
+                cmd: String::new(),
+                residual: String::new(),
+            });
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else {
+            continue;
+        };
+        let Some(c) = cur.as_mut() else { continue };
+        let v = v.trim();
+        let val = v
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(v)
+            .to_string();
+        match k.trim() {
+            "id" => c.id = val,
+            "level" => c.level = val.parse().unwrap_or(0),
+            "kind" => c.kind = val,
+            "cmd" => c.cmd = val,
+            "residual" => c.residual = val,
+            _ => {}
+        }
+    }
+    if let Some(c) = cur.take() {
+        out.push(c);
+    }
+    out.into_iter().filter(|c| !c.id.is_empty()).collect()
+}
+
+fn claim_evidence_level(kind: &str, passed: bool) -> u32 {
+    if !passed {
+        return 0;
+    }
+    match kind {
+        "proof" => 3,
+        "tested" => 2,
+        _ => 1,
+    }
+}
+
+fn claims_table(claims: &[Claim], results: &[(bool, u32, String)]) -> String {
+    let mut lines = vec![
+        "| id | level | kind | evidence | cmd | residual |".to_string(),
+        "|---|---|---|---|---|---|".to_string(),
+    ];
+    for (c, (passed, ev, _hash)) in claims.iter().zip(results.iter()) {
+        let ev_str = if *passed {
+            format!("PASS ({ev})")
+        } else {
+            "FAIL (0)".to_string()
+        };
+        lines.push(format!(
+            "| {} | {} | {} | {} | `{}` | {} |",
+            c.id, c.level, c.kind, ev_str, c.cmd, c.residual
+        ));
+    }
+    lines.join("\n")
+}
+
+fn run_claim_cmd(cmd: &str) -> (bool, String) {
+    let mut toks = cmd.split_whitespace();
+    let Some(first) = toks.next() else {
+        return (false, "empty".into());
+    };
+    let prog = if let Some(rest) = first.strip_prefix("~/") {
+        let home = env::var("HOME").unwrap_or_default();
+        format!("{home}/{rest}")
+    } else {
+        first.to_string()
+    };
+    let out = Command::new(&prog).args(toks).output();
+    match out {
+        Ok(o) => {
+            let mut combined = o.stdout.clone();
+            combined.extend_from_slice(&o.stderr);
+            (
+                o.status.success(),
+                hex(&sha256(&combined))[..16].to_string(),
+            )
+        }
+        Err(_) => (false, "spawn-failed".into()),
+    }
+}
+
+fn claims_cmd(_args: &[String]) -> ! {
+    let text =
+        fs::read_to_string("claims.toml").unwrap_or_else(|e| fail(&format!("claims.toml: {e}")));
+    let claims = parse_claims(&text);
+    if claims.is_empty() {
+        fail("claims.toml: no claims parsed");
+    }
+    let mut results: Vec<(bool, u32, String)> = Vec::new();
+    let mut all_ok = true;
+    for c in &claims {
+        let (passed, hash) = run_claim_cmd(&c.cmd);
+        let ev = claim_evidence_level(&c.kind, passed);
+        let claim_ok = passed && c.level <= ev;
+        all_ok &= claim_ok;
+        println!(
+            "{} {} level={} evidence={}",
+            c.id,
+            if claim_ok { "PASS" } else { "FAIL" },
+            c.level,
+            ev
+        );
+        results.push((passed, ev, hash));
+    }
+    let table = claims_table(&claims, &results);
+    println!("{table}");
+    exit(if all_ok { 0 } else { 1 });
+}
+
 fn main() {
     let root = env::current_dir().unwrap();
     match env::args().nth(1).as_deref() {
         Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
+        Some("claims") => claims_cmd(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),
         None => build(&root),
@@ -1922,7 +2060,22 @@ mod tests {
             "snapshot signature check missing"
         );
         assert!(y.contains("fetch-depth: 0"), "prcheck needs full history");
-        assert!(y.contains("wasm-bindgen-0.2.130"), "wasm-bindgen pin missing");
+        assert!(
+            y.contains("nix-shell dev-shell.nix --run 'python3 display/build_demo.py'"),
+            "display job must run inside nix dev shell"
+        );
+    }
+
+    #[test]
+    fn claims_parse_and_evidence() {
+        let text = "[[claim]]\nid = \"x\"\nlevel = 3\nkind = \"tested\"\ncmd = \"true\"\nresidual = \"r\"\n\n[[claim]]\nid = \"y\"\nlevel = 2\nkind = \"proof\"\ncmd = \"true\"\nresidual = \"r2\"\n";
+        let claims = parse_claims(text);
+        assert_eq!(claims.len(), 2);
+        assert_eq!(claims[0].cmd, "true");
+        assert_eq!(claim_evidence_level("tested", true), 2);
+        assert_eq!(claim_evidence_level("proof", true), 3);
+        assert_eq!(claim_evidence_level("proof", false), 0);
+        assert!(claims[0].level > claim_evidence_level(&claims[0].kind, true));
     }
 
     #[test]

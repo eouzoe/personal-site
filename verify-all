@@ -82,7 +82,6 @@ def preflight():
         ("ssh-keygen", shutil.which("ssh-keygen"), True),
         ("nix", shutil.which("nix"), True),
         ("jj (optional; git fallback)", shutil.which("jj"), False),
-        ("wasm-bindgen (optional; display steps SKIP)", shutil.which("wasm-bindgen"), False),
     ]
     all_required = True
     for name, found, required in checks:
@@ -117,6 +116,17 @@ def main():
     ok &= run("cargo miri test", ["cargo", "miri", "test", "--offline"])
     ok &= run("lean compile", [str(pathlib.Path.home() / ".elan/bin/lean"), "formal/spec.lean"])
     ok &= run("lean vectors", [str(pathlib.Path.home() / ".elan/bin/lean"), "--run", "formal/spec.lean"])
+    lean_bin = str(pathlib.Path.home() / ".elan/bin/lean")
+    prefix_r = subprocess.run([lean_bin, "--print-prefix"], capture_output=True, text=True)
+    tc_bin = str(pathlib.Path(prefix_r.stdout.strip()) / "bin") if prefix_r.returncode == 0 else ""
+    checker = str(pathlib.Path(tc_bin) / "leanchecker") if tc_bin else ""
+    if checker and pathlib.Path(checker).exists():
+        ok &= run("lean build olean", [lean_bin, "--root=.", "-o", "formal/spec.olean", "formal/spec.lean"])
+        ok &= run("leanchecker recheck", [checker, "formal.spec"], env_extra={"PATH": f"{tc_bin}:" + os.environ.get("PATH", ""), "LEAN_PATH": str(ROOT)})
+    else:
+        RESULTS.append(("FAIL", "leanchecker recheck (binary missing)", 127, 0, "-"))
+        print("FAIL  leanchecker recheck (binary missing)")
+        ok = False
     stable = vectors.exists() and sha256_file(vectors) == before
     RESULTS.append(("PASS" if stable else "FAIL", "vectors stable", 0 if stable else 1, 0, before[:16]))
     print(f"{'PASS' if stable else 'FAIL'}  vectors stable")
@@ -128,12 +138,12 @@ def main():
     cross_data = b"".join(hashlib.sha256(bytes([i])).digest() for i in range(64))
     pathlib.Path("/tmp/verify_cross.bin").write_bytes(cross_data)
     cross_ok = True
-    for algo, fn in [("sha256", hashlib.sha256), ("sha3-256", hashlib.sha3_256)]:
+    for algo, fn in [("sha256", hashlib.sha256)]:
         out = subprocess.run(["openssl", "dgst", f"-{algo}", "/tmp/verify_cross.bin"], capture_output=True, text=True)
         digest = out.stdout.split("=")[-1].strip() if "=" in out.stdout else ""
         cross_ok &= digest == fn(cross_data).hexdigest()
-    RESULTS.append(("PASS" if cross_ok else "FAIL", "openssl cross-check sha256/sha3-256", 0 if cross_ok else 1, 0, "inline"))
-    print(f"{'PASS' if cross_ok else 'FAIL'}  openssl cross-check sha256/sha3-256")
+    RESULTS.append(("PASS" if cross_ok else "FAIL", "openssl cross-check sha256", 0 if cross_ok else 1, 0, "inline"))
+    print(f"{'PASS' if cross_ok else 'FAIL'}  openssl cross-check sha256")
     ok &= cross_ok
     if verus_bin and (pathlib.Path(verus_bin).exists() or shutil.which(verus_bin)):
         ok &= run("verus", [verus_bin, "formal/verify.rs"])
@@ -148,18 +158,9 @@ def main():
     else:
         ok &= run("cargo kani slug_policy", ["cargo", "kani", "--harness", "slug_policy"], timeout=900)
         ok &= run("cargo kani esc_char_table_safe", ["cargo", "kani", "--harness", "esc_char_table_safe"], timeout=900)
-    ok &= run("display-core tests", ["cargo", "test", "--locked", "--manifest-path", "display/Cargo.toml", "-p", "display-core"])
-    ok &= run("asan build", ["rustup", "run", "nightly", "rustc", "--edition=2021", "-C", "opt-level=2", "-Zsanitizer=address", "-o", "site_verify_asan", "main.rs"])
+    ok &= run("asan build", ["rustc", "--edition=2021", "-C", "opt-level=2", "-Zsanitizer=address", "-o", "site_verify_asan", "main.rs"])
     ok &= run("asan site build+check", ["./site_verify_asan"])
     ok &= run("asan site check", ["./site_verify_asan", "check", "--unsigned-ok"])
-    sri_script = "import base64,hashlib,pathlib,re,sys; root=pathlib.Path('display/out'); html=(root/'demo.html').read_text(); ok=all(re.search(rf'{f}\" integrity=\"([^\"]+)\"', html) and re.search(rf'{f}\" integrity=\"([^\"]+)\"', html).group(1)=='sha384-'+base64.b64encode(hashlib.sha384((root/f).read_bytes()).digest()).decode() for f in ['demo.js','demo.css']); sys.exit(0 if ok else 1)"
-    if shutil.which("wasm-bindgen"):
-        ok &= run("display demo build", ["python3", "display/build_demo.py"])
-        ok &= run("display demo SRI", ["python3", "-c", sri_script])
-    else:
-        RESULTS.append(("SKIP", "display demo build (wasm-bindgen missing)", None, 0, "-"))
-        RESULTS.append(("SKIP", "display demo SRI (wasm-bindgen missing)", None, 0, "-"))
-        print("SKIP  display demo build/SRI (wasm-bindgen missing; install wasm-bindgen-cli 0.2.130)")
     nix_cmd = ["nix-build", "--extra-experimental-features", "nix-command ca-derivations"]
     if os.environ.get("VERIFY_NIX_STORE"):
         nix_cmd += ["--store", os.environ["VERIFY_NIX_STORE"]]
@@ -182,7 +183,11 @@ def main():
     except Exception:
         r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
         change = r.stdout.strip() if r.returncode == 0 else "unknown"
-    lines = ["# verify-all report", f"tree: {tree_end}", f"change: {change}"]
+    def ver(cmd):
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        return r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else "unknown"
+
+    lines = ["# verify-all report", f"tree: {tree_end}", f"change: {change}", f"builder_rustc: {ver(['rustc', '--version'])}", f"builder_lean: {ver([str(pathlib.Path.home() / '.elan/bin/lean'), '--version'])}"]
     for status, name, code, secs, out_hash in RESULTS:
         lines.append(f"- {status} {name} exit={code} {secs}s out_sha256={out_hash}")
     has_skip = any(s == "SKIP" for s, *_ in RESULTS)

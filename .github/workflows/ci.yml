@@ -8,22 +8,37 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  CARGO_INCREMENTAL: "0"
 jobs:
   prcheck:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      category: ${{ steps.pr.outputs.category }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
-      - run: nix-shell dev-shell.nix --run 'cargo build --offline && ./target/debug/site prcheck main'
+      - id: pr
+        run: |
+          nix-shell dev-shell.nix --run 'cargo build --offline'
+          cat=$(nix-shell dev-shell.nix --run './target/debug/site prcheck main --emit-category' | tail -1)
+          echo "category=$cat" >> "$GITHUB_OUTPUT"
   fast:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
+        with:
+          primary-key: nix-${{ hashFiles('npins/sources.json', 'pkgs.nix') }}
+          paths: /nix
       - run: |
           out1=$(nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site)
           rm result-site
@@ -39,18 +54,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
       - run: nix-shell dev-shell.nix --run 'cargo test'
       - run: nix-shell dev-shell.nix --run 'cargo clippy --all-targets -- -D warnings && cargo fmt --check'
       - run: nix-shell dev-shell.nix --run 'cargo miri test'
       - run: nix-shell dev-shell.nix --run 'rustc --edition=2021 -C opt-level=2 -Zsanitizer=address -o site_asan main.rs && ./site_asan && ./site_asan check --unsigned-ok'
   formal:
+    needs: prcheck
+    if: needs.prcheck.outputs.category == 'formal' || github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.2.4/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
+        with:
+          persist-credentials: false
+      - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
       - run: export PATH="$HOME/.elan/bin:$PATH" && lean formal/spec.lean && lean --run formal/spec.lean && git diff --exit-code formal/vectors.txt
+      - run: export PATH="$HOME/.elan/bin:$PATH" && lean --root=. -o formal/spec.olean formal/spec.lean && LEAN_PATH="$PWD" leanchecker formal.spec
       - run: python3 formal/gen_verify.py --check
       - run: rustup toolchain install nightly-2026-12-21
       - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && RUSTUP_TOOLCHAIN=nightly-2026-12-21 /tmp/verus/verus-x86-linux/verus formal/verify.rs
@@ -61,6 +83,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
       - id: changes
         run: |
           if git diff --name-only origin/main...HEAD | grep -q '^display/'; then
@@ -77,11 +101,9 @@ jobs:
           key: cargo-display-${{ hashFiles('display/Cargo.lock') }}
           restore-keys: cargo-display-
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
-        run: cargo test --locked --manifest-path display/Cargo.toml -p display-core
+        run: nix-shell dev-shell.nix --run 'cargo test --locked --manifest-path display/Cargo.toml -p display-core'
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
-        run: curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -o /tmp/wbg.tar.gz && sha256sum -c <<< '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  /tmp/wbg.tar.gz' && tar xzf /tmp/wbg.tar.gz -C /tmp && cp /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen ~/.cargo/bin/
-      - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
-        run: python3 display/build_demo.py
+        run: nix-shell dev-shell.nix --run 'python3 display/build_demo.py'
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
         run: |
           python3 - <<'PYEOF'
@@ -98,11 +120,15 @@ jobs:
           sys.exit(0 if ok else 1)
           PYEOF
   kani:
+    needs: prcheck
+    if: needs.prcheck.outputs.category == 'formal' || github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     continue-on-error: ${{ github.ref_name != 'canary' && github.ref_name != 'nightly' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -114,6 +140,7 @@ jobs:
       - run: timeout 600 cargo kani --harness esc_char_table_safe
       - run: timeout 600 cargo kani --harness slug_policy
   verifyall:
+    if: github.ref_name == 'dev' || github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -121,15 +148,45 @@ jobs:
       VERUS_BIN: /tmp/verus/verus-x86-linux/verus
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
-      - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.2.4/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
+        with:
+          primary-key: nix-${{ hashFiles('npins/sources.json', 'pkgs.nix') }}
+          paths: /nix
+      - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
       - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install nightly-2026-12-21
-      - run: rustup toolchain install nightly-2026-12-21
-      - run: curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -o /tmp/wbg.tar.gz && sha256sum -c <<< '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  /tmp/wbg.tar.gz' && tar xzf /tmp/wbg.tar.gz -C /tmp && cp /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen ~/.cargo/bin/
-      - run: ./verify-all
+      - run: nix-shell dev-shell.nix --run './verify-all'
+      - run: npm install --no-save playwright@1.66.1 && npx playwright install --with-deps chromium
+      - run: |
+          cargo build --release && ./target/release/site
+          python3 -m http.server 8793 --bind 127.0.0.1 -d dist &
+          sleep 2
+          node browser-check.mjs http://127.0.0.1:8793
+      - run: curl -sSfL https://github.com/validator/validator/releases/download/latest/vnu.jar -o /tmp/vnu.jar && sha256sum -c <<< 'c1ff73b3d2c7977738f303e4d532d7ce8e10aa8bcbee21b5ea2324fbb6ee6b42  /tmp/vnu.jar' && java -jar /tmp/vnu.jar --errors-only dist/index.html dist/a/sample.html
       - run: ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s docs/2026-12-23-verify.md.sig < docs/2026-12-23-verify.md
       - run: |
           snap=$(git log -1 --format=%H -- docs/2026-12-23-verify.md)
           if git rev-parse "$snap~1^{tree}" >/dev/null 2>&1; then
             test "$(git rev-parse $snap~1^{tree})" = "$(grep '^tree:' docs/2026-12-23-verify.md | awk '{print $2}')"
           fi
+  claims:
+    if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+            ~/.kani
+          key: kani-0.68.0-${{ runner.os }}
+      - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
+      - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
+      - run: cargo build --offline && ./target/debug/site claims

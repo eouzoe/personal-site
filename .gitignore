@@ -13,6 +13,7 @@ result*
 /verify-report.txt
 /verify-report.txt.sig
 __pycache__/
+/formal/spec.olean
 /node_modules/
 /.alchemy/
 /tasks/sign-workspace/*

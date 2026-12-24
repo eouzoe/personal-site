@@ -36,7 +36,7 @@
     python3 formal/gen_verify.py --check      # verify.rs 與 formal/esc_char.rs 同源
     verus formal/verify.rs                    # 官方 zip 二進位
     nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix
-    ./verify-all                              # 全鏈一鍵報告（Kani 重型，VERIFY_SKIP_KANI=1 可跳過並標示）
+    ./verify-all                              # 全鏈報告；Kani 重型步驟由 CI 權威執行，本機預設 VERIFY_SKIP_KANI=1，只在簽快照前跑全鏈
 
 ## 目錄
 

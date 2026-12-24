@@ -1739,6 +1739,8 @@ fn pr_generated(path: &str) -> bool {
             | "formal/date_vectors.txt"
             | "docs/2026-12-23-verify.md"
             | "docs/2026-12-23-verify.md.sig"
+            | "display/out/verify-pkg/verify_wasm.js"
+            | "display/out/verify-pkg/verify_wasm_bg.wasm"
     )
 }
 

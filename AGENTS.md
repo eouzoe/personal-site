@@ -10,6 +10,7 @@
 - 單一事實來源：同一個事實只許存在一處（程式常數、生成物或 policy 檔）；文件只能引用路徑與指令，禁止手抄數值、清單與宣稱到第二份文件，漂移即視為 bug。
 - 減法優先：新增任何機制前先回答「刪掉哪個舊機制而不損失宣稱」；無法回答就不新增。宣稱必須有會變紅的檢查佐證，文件寫「已強制」而無檢查者，視同錯誤文件。
 - PR 規則見 `docs/pr-rules.md`：一個 PR 一個動作、檔案 ≤10、行數 ≤200、零注釋、單一類別、英文 Conventional Commits 標題；提交前先跑 `./site prcheck`，推送 temp 分支後 CI 重跑同一檢查。
+- 分支模型見 `docs/branches.md`：常駐分支僅 main/dev/nightly/canary；工作分支用 `temp/<slug>`、實驗分支用 `exp/<slug>`（用完即刪，不直接合併，只 cherry-pick 結論）；歷史線性 fast-forward，tag 只打在 main，changelog 由 `./site changelog` 生成。
 
 ## 任務執行協議
 

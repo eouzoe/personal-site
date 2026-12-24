@@ -46,4 +46,4 @@ update = "on tagged releases only; attestation verify command documented in READ
 [[item]]
 name = "charon/aeneas spike (nightly CI only)"
 path = "formal/charon-spike"
-update = "CI charon-spike job (nightly, continue-on-error, 30m box) extracts esc_char via nix flake; promote only if it stays green"
+update = "CI charon-spike job (nightly, continue-on-error, 30m box): pipeline verified 2026-12-25 (charon extracted, aeneas emitted Model.lean) but esc_char match hits Unsupported switch scrutinee; needs if-form refactor of esc_char (separate PR) before promotion"

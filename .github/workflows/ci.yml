@@ -1,0 +1,94 @@
+name: check
+on:
+  push:
+    branches: [temp, dev, nightly, canary, main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      - run: |
+          out1=$(nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site)
+          rm result-site
+          nix-store --delete "$out1"
+          out2=$(nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site)
+          test "$out1" = "$out2"
+      - run: nix-instantiate --extra-experimental-features 'nix-command ca-derivations' -A vm vm-image.nix >/dev/null
+      - run: if git ls-files | grep -E '__pycache__|\.pyc$|sub_test|site_verify_|^target/|^dist/'; then exit 1; fi
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      - run: nix-shell dev-shell.nix --run 'cargo test'
+      - run: nix-shell dev-shell.nix --run 'cargo clippy --all-targets -- -D warnings && cargo fmt --check'
+      - run: nix-shell dev-shell.nix --run 'cargo miri test'
+      - run: nix-shell dev-shell.nix --run 'rustc --edition=2021 -C opt-level=2 -Zsanitizer=address -o site_asan main.rs && ./site_asan && ./site_asan check --unsigned-ok'
+  formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.2.4/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
+      - run: export PATH="$HOME/.elan/bin:$PATH" && lean formal/spec.lean && lean --run formal/spec.lean && git diff --exit-code formal/vectors.txt
+      - run: python3 formal/gen_verify.py --check
+      - run: rustup toolchain install nightly-2026-12-21
+      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && RUSTUP_TOOLCHAIN=nightly-2026-12-21 /tmp/verus/verus-x86-linux/verus formal/verify.rs
+  display:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: cargo test --locked --manifest-path display/Cargo.toml -p display-core
+      - run: cargo install --locked wasm-bindgen-cli --version 0.2.130
+      - run: python3 display/build_demo.py
+      - run: |
+          python3 - <<'PYEOF'
+          import base64, hashlib, pathlib, re, sys
+          root = pathlib.Path('display/out')
+          html = (root / 'demo.html').read_text()
+          ok = True
+          for f in ['demo.js', 'demo.css']:
+              m = re.search(rf'{f}" integrity="([^"]+)"', html)
+              exp = 'sha384-' + base64.b64encode(hashlib.sha384((root / f).read_bytes()).digest()).decode()
+              file_ok = bool(m) and m.group(1) == exp
+              ok &= file_ok
+              print(f, 'SRI_OK' if file_ok else 'SRI_MISMATCH')
+          sys.exit(0 if ok else 1)
+          PYEOF
+  kani:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    continue-on-error: ${{ github.ref_name != 'canary' && github.ref_name != 'nightly' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
+      - run: timeout 600 cargo kani --harness esc_char_table_safe
+      - run: timeout 600 cargo kani --harness slug_policy
+  verifyall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERIFY_SKIP_KANI: "1"
+      VERUS_BIN: /tmp/verus/verus-x86-linux/verus
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.2.4/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
+      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install nightly-2026-12-21
+      - run: ./verify-all
+      - run: ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s docs/2026-12-23-verify.md.sig < docs/2026-12-23-verify.md
+      - run: |
+          snap=$(git log -1 --format=%H -- docs/2026-12-23-verify.md)
+          if git rev-parse "$snap~1^{tree}" >/dev/null 2>&1; then
+            test "$(git rev-parse $snap~1^{tree})" = "$(grep '^tree:' docs/2026-12-23-verify.md | awk '{print $2}')"
+          fi

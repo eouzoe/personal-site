@@ -1,0 +1,231 @@
+#!/usr/bin/env -S python3 -u
+import atexit
+import hashlib
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent
+RESULTS = []
+
+
+def run(name, cmd, env_extra=None, timeout=900):
+    started = time.time()
+    env = dict(os.environ)
+    if env_extra:
+        env.update(env_extra)
+    try:
+        r = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
+        code = r.returncode
+        out_hash = hashlib.sha256((r.stdout + r.stderr).encode()).hexdigest()[:16]
+        tail = (r.stdout + r.stderr).strip().splitlines()
+    except subprocess.TimeoutExpired:
+        code = 124
+        out_hash = "timeout"
+        tail = ["timeout"]
+    except FileNotFoundError as e:
+        code = 127
+        out_hash = "missing-binary"
+        tail = [str(e)]
+    secs = round(time.time() - started, 1)
+    status = "PASS" if code == 0 else "FAIL"
+    RESULTS.append((status, name, code, secs, out_hash))
+    print(f"{status}  {name}  exit={code}  {secs}s")
+    for line in tail[-3:]:
+        print(f"     | {line}")
+    return code == 0
+
+
+def sha256_file(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def cleanup_junk():
+    for junk in ["site_verify_asan"]:
+        p = ROOT / junk
+        if p.exists():
+            p.unlink()
+    link = ROOT / "result-verify"
+    if link.is_symlink():
+        link.unlink()
+
+
+def git_tree():
+    for ref in ["HEAD^{tree}", "main^{tree}"]:
+        r = subprocess.run(["git", "rev-parse", ref], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    return "unknown"
+
+
+def tracked_files():
+    try:
+        r = subprocess.run(["jj", "file", "list"], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.splitlines():
+            return r.stdout.splitlines()
+    except (FileNotFoundError, OSError):
+        pass
+    r = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True)
+    return r.stdout.splitlines() if r.returncode == 0 else []
+
+
+def preflight():
+    checks = [
+        ("cargo", shutil.which("cargo"), True),
+        ("git", shutil.which("git"), True),
+        ("lean", str(pathlib.Path.home() / ".elan/bin/lean") if (pathlib.Path.home() / ".elan/bin/lean").exists() else shutil.which("lean"), True),
+        ("verus", os.environ.get("VERUS_BIN") or shutil.which("verus"), True),
+        ("openssl", shutil.which("openssl"), True),
+        ("ssh-keygen", shutil.which("ssh-keygen"), True),
+        ("nix", shutil.which("nix"), True),
+        ("jj (optional; git fallback)", shutil.which("jj"), False),
+        ("wasm-bindgen (optional; display steps SKIP)", shutil.which("wasm-bindgen"), False),
+    ]
+    all_required = True
+    for name, found, required in checks:
+        status = "PASS" if found else ("FAIL" if required else "SKIP")
+        if required and not found:
+            all_required = False
+        print(f"{status}  preflight {name}: {found or 'missing'}")
+    return 0 if all_required else 1
+
+
+def main():
+    atexit.register(cleanup_junk)
+    pre_ok = preflight() == 0
+    tree_start = git_tree()
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
+    dirty_lines = [l for l in dirty.stdout.splitlines() if l.strip()] if dirty.returncode == 0 else []
+    ok = pre_ok
+    if dirty_lines:
+        RESULTS.append(("FAIL", "worktree clean at start", 1, 0, "-"))
+        print("FAIL  worktree clean at start (uncommitted changes present; commit first)")
+        ok = False
+    else:
+        RESULTS.append(("PASS", "worktree clean at start", 0, 0, "-"))
+        print("PASS  worktree clean at start")
+    vectors = ROOT / "formal" / "vectors.txt"
+    before = sha256_file(vectors) if vectors.exists() else ""
+    verus_bin = os.environ.get("VERUS_BIN") or shutil.which("verus")
+
+    ok &= run("cargo test", ["cargo", "test", "--offline"])
+    ok &= run("cargo clippy", ["cargo", "clippy", "--offline", "--all-targets", "--", "-D", "warnings"])
+    ok &= run("cargo fmt --check", ["cargo", "fmt", "--check"])
+    ok &= run("cargo miri test", ["cargo", "miri", "test", "--offline"])
+    ok &= run("lean compile", [str(pathlib.Path.home() / ".elan/bin/lean"), "formal/spec.lean"])
+    ok &= run("lean vectors", [str(pathlib.Path.home() / ".elan/bin/lean"), "--run", "formal/spec.lean"])
+    stable = vectors.exists() and sha256_file(vectors) == before
+    RESULTS.append(("PASS" if stable else "FAIL", "vectors stable", 0 if stable else 1, 0, before[:16]))
+    print(f"{'PASS' if stable else 'FAIL'}  vectors stable")
+    ok &= stable
+    ok &= run("gen_verify --check", ["python3", "formal/gen_verify.py", "--check"])
+    ok &= run("gen_date_vectors --check", ["python3", "formal/gen_date_vectors.py", "--check"])
+    tracked_script = "import subprocess,re,sys\nfiles=[]\ntry:\n files=subprocess.run(['jj','file','list'],capture_output=True,text=True,check=True).stdout.splitlines()\nexcept Exception:\n files=subprocess.run(['git','ls-files'],capture_output=True,text=True).stdout.splitlines()\nbad=[f for f in files if re.search(r'__pycache__|\\.pyc$|sub_test|site_verify_|^target/|^dist/',f)]; print('junk tracked:',bad); sys.exit(1 if bad else 0)"
+    ok &= run("tracked files clean", ["python3", "-c", tracked_script])
+    cross_data = b"".join(hashlib.sha256(bytes([i])).digest() for i in range(64))
+    pathlib.Path("/tmp/verify_cross.bin").write_bytes(cross_data)
+    cross_ok = True
+    for algo, fn in [("sha256", hashlib.sha256), ("sha3-256", hashlib.sha3_256)]:
+        out = subprocess.run(["openssl", "dgst", f"-{algo}", "/tmp/verify_cross.bin"], capture_output=True, text=True)
+        digest = out.stdout.split("=")[-1].strip() if "=" in out.stdout else ""
+        cross_ok &= digest == fn(cross_data).hexdigest()
+    RESULTS.append(("PASS" if cross_ok else "FAIL", "openssl cross-check sha256/sha3-256", 0 if cross_ok else 1, 0, "inline"))
+    print(f"{'PASS' if cross_ok else 'FAIL'}  openssl cross-check sha256/sha3-256")
+    ok &= cross_ok
+    if verus_bin and (pathlib.Path(verus_bin).exists() or shutil.which(verus_bin)):
+        ok &= run("verus", [verus_bin, "formal/verify.rs"])
+    else:
+        RESULTS.append(("FAIL", "verus (binary not found; set VERUS_BIN)", 127, 0, "-"))
+        print("FAIL  verus (binary not found; set VERUS_BIN)")
+        ok = False
+    if os.environ.get("VERIFY_SKIP_KANI") == "1":
+        RESULTS.append(("SKIP", "cargo kani slug_policy", None, 0, "-"))
+        RESULTS.append(("SKIP", "cargo kani esc_char_table_safe", None, 0, "-"))
+        print("SKIP  cargo kani (VERIFY_SKIP_KANI=1; not counted as pass)")
+    else:
+        ok &= run("cargo kani slug_policy", ["cargo", "kani", "--harness", "slug_policy"], timeout=900)
+        ok &= run("cargo kani esc_char_table_safe", ["cargo", "kani", "--harness", "esc_char_table_safe"], timeout=900)
+    ok &= run("display-core tests", ["cargo", "test", "--locked", "--manifest-path", "display/Cargo.toml", "-p", "display-core"])
+    ok &= run("asan build", ["rustup", "run", "nightly", "rustc", "--edition=2021", "-C", "opt-level=2", "-Zsanitizer=address", "-o", "site_verify_asan", "main.rs"])
+    ok &= run("asan site build+check", ["./site_verify_asan"])
+    ok &= run("asan site check", ["./site_verify_asan", "check", "--unsigned-ok"])
+    sri_script = "import base64,hashlib,pathlib,re,sys; root=pathlib.Path('display/out'); html=(root/'demo.html').read_text(); ok=all(re.search(rf'{f}\" integrity=\"([^\"]+)\"', html) and re.search(rf'{f}\" integrity=\"([^\"]+)\"', html).group(1)=='sha384-'+base64.b64encode(hashlib.sha384((root/f).read_bytes()).digest()).decode() for f in ['demo.js','demo.css']); sys.exit(0 if ok else 1)"
+    if shutil.which("wasm-bindgen"):
+        ok &= run("display demo build", ["python3", "display/build_demo.py"])
+        ok &= run("display demo SRI", ["python3", "-c", sri_script])
+    else:
+        RESULTS.append(("SKIP", "display demo build (wasm-bindgen missing)", None, 0, "-"))
+        RESULTS.append(("SKIP", "display demo SRI (wasm-bindgen missing)", None, 0, "-"))
+        print("SKIP  display demo build/SRI (wasm-bindgen missing; install wasm-bindgen-cli 0.2.130)")
+    nix_cmd = ["nix-build", "--extra-experimental-features", "nix-command ca-derivations"]
+    if os.environ.get("VERIFY_NIX_STORE"):
+        nix_cmd += ["--store", os.environ["VERIFY_NIX_STORE"]]
+    nix_cmd += ["site-package.nix", "-o", "result-verify"]
+    ok &= run("nix site-package", nix_cmd, timeout=int(os.environ.get("VERIFY_NIX_TIMEOUT", "900")))
+    link = ROOT / "result-verify"
+    if link.is_symlink():
+        link.unlink()
+    for junk in ["site_verify_asan"]:
+        p = ROOT / junk
+        if p.exists():
+            p.unlink()
+
+    tree_end = git_tree()
+    fresh = tree_start == tree_end
+    RESULTS.append(("PASS" if fresh else "FAIL", "tree unchanged during run", 0 if fresh else 1, 0, tree_end[:16]))
+    ok &= fresh
+    try:
+        change = subprocess.run(["jj", "log", "-r", "main", "--no-graph", "-T", "change_id"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+        change = r.stdout.strip() if r.returncode == 0 else "unknown"
+    lines = ["# verify-all report", f"tree: {tree_end}", f"change: {change}"]
+    for status, name, code, secs, out_hash in RESULTS:
+        lines.append(f"- {status} {name} exit={code} {secs}s out_sha256={out_hash}")
+    has_skip = any(s == "SKIP" for s, *_ in RESULTS)
+    total = "FAIL" if not ok else ("PASS (with skips)" if has_skip else "PASS")
+    lines.append(f"overall: {total}")
+    report = "\n".join(lines) + "\n"
+    report_hash = hashlib.sha256(report.encode()).hexdigest()
+    print()
+    print(report, end="")
+    print(f"report sha256: {report_hash}")
+    key = os.environ.get("SIGNING_KEY")
+    if key:
+        import tempfile
+
+        keygen = os.environ.get("SSH_KEYGEN_BIN") or "ssh-keygen"
+        payload = (report + f"report sha256: {report_hash}\n").encode()
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = pathlib.Path(td) / "verify-report.txt"
+            tmp_path.write_bytes(payload)
+            sig_tmp = pathlib.Path(str(tmp_path) + ".sig")
+            if sig_tmp.exists():
+                sig_tmp.unlink()
+            r = subprocess.run([keygen, "-Y", "sign", "-f", key, "-n", "site", str(tmp_path)], capture_output=True, text=True)
+            sign_ok = r.returncode == 0 and sig_tmp.exists()
+            if not sign_ok:
+                print("signing failed (openssl path)")
+                ok = False
+            else:
+                v = subprocess.run(
+                    [keygen, "-Y", "verify", "-f", str(ROOT / "allowed-signers"), "-I", "site-maintainer", "-n", "site", "-s", str(tmp_path) + ".sig"],
+                    input=payload, capture_output=True,
+                )
+                if v.returncode == 0:
+                    report_path = ROOT / "verify-report.txt"
+                    report_path.write_bytes(payload)
+                    shutil.copyfile(str(tmp_path) + ".sig", str(report_path) + ".sig")
+                    print(f"signed+verified: {report_path}.sig namespace=site")
+                    print("third-party verify: ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s verify-report.txt.sig < verify-report.txt")
+                else:
+                    print(f"signature did not verify: {v.stderr.decode().strip()}")
+                    ok = False
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

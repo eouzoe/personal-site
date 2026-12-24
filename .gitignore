@@ -9,7 +9,7 @@ target/
 result*
 /.devenv/
 /.work-system-rust/
-/display/out/
+/display/out/*
 /verify-report.txt
 /verify-report.txt.sig
 __pycache__/

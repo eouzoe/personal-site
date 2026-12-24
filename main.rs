@@ -2539,6 +2539,57 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn expected_rejection_gate_bypasses_must_fail() {
+        assert!(
+            !valid_branch_name("temp/legacy-name"),
+            "expected rejection: legacy temp/ branch"
+        );
+        assert!(
+            !valid_branch_name("exp/legacy-name"),
+            "expected rejection: legacy exp/ branch"
+        );
+        assert!(
+            !valid_branch_name("pr/Bad_Slug"),
+            "expected rejection: non-slug branch"
+        );
+        assert!(
+            !valid_branch_name("feature/x"),
+            "expected rejection: gitflow-style branch"
+        );
+        assert!(
+            !valid_commit_title("Feat(site): capitalized kind"),
+            "expected rejection: non-conventional title"
+        );
+        assert!(
+            added_line_is_comment("main.rs", "// sneaky comment"),
+            "expected rejection: line comment"
+        );
+        assert!(
+            added_line_is_comment("main.rs", "<!-- html comment -->"),
+            "expected rejection: html comment"
+        );
+        assert!(
+            added_line_is_comment("x.py", "# python comment"),
+            "expected rejection: hash comment in py"
+        );
+        assert!(
+            is_version_line("Cargo.toml", "version = \"9.9.9\""),
+            "expected rejection: version bump off-lane detected"
+        );
+        assert_eq!(
+            pr_lane("site", &["main.rs"], true),
+            "breaking",
+            "expected rejection: breaking title must not take content lane"
+        );
+        assert_eq!(
+            pr_lane("site", &["content/a.md", "main.rs"], false),
+            "feature",
+            "expected rejection: mixed content+code must not take content lane"
+        );
+    }
+
+    #[test]
     fn scanner_table() {
         let existing: HashSet<String> = [
             "index.html",

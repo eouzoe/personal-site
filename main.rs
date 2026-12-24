@@ -589,7 +589,127 @@ fn walk_depth(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     }
 }
 
-fn page(title: &str, body: &str, slug: &str, prefix: &str, css_name: &str, sri: &str) -> String {
+fn merkle_levels(leaves: &[[u8; 32]]) -> Vec<Vec<[u8; 32]>> {
+    let mut levels = vec![leaves.to_vec()];
+    while levels.last().map(|l| l.len()).unwrap_or(0) > 1 {
+        let prev = levels.last().unwrap().clone();
+        let mut next = Vec::new();
+        let mut i = 0;
+        while i < prev.len() {
+            if i + 1 < prev.len() {
+                let mut pair = prev[i].to_vec();
+                pair.extend_from_slice(&prev[i + 1]);
+                next.push(sha256(&pair));
+                i += 2;
+            } else {
+                next.push(prev[i]);
+                i += 1;
+            }
+        }
+        levels.push(next);
+    }
+    levels
+}
+
+fn merkle_proof(levels: &[Vec<[u8; 32]>], mut idx: usize) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for level in levels.iter().take(levels.len().saturating_sub(1)) {
+        if idx % 2 == 1 {
+            parts.push(format!("L{}", hex(&level[idx - 1])));
+        } else if idx + 1 < level.len() {
+            parts.push(format!("R{}", hex(&level[idx + 1])));
+        } else {
+            parts.push("U".to_string());
+        }
+        idx /= 2;
+    }
+    parts.join(",")
+}
+
+fn merkle_verify(leaf: &[u8; 32], proof: &str, root: &[u8; 32]) -> bool {
+    let mut cur = *leaf;
+    if proof.is_empty() {
+        return &cur == root;
+    }
+    for entry in proof.split(',') {
+        if entry == "U" {
+            continue;
+        }
+        let (side, hexpart) = entry.split_at(1);
+        let Some(sib_bytes) = hex_decode(hexpart) else {
+            return false;
+        };
+        if sib_bytes.len() != 32 {
+            return false;
+        }
+        let mut pair = Vec::with_capacity(64);
+        if side == "L" {
+            pair.extend_from_slice(&sib_bytes);
+            pair.extend_from_slice(&cur);
+        } else if side == "R" {
+            pair.extend_from_slice(&cur);
+            pair.extend_from_slice(&sib_bytes);
+        } else {
+            return false;
+        }
+        cur = sha256(&pair);
+    }
+    &cur == root
+}
+
+fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let hi = (b[i] as char).to_digit(16)?;
+        let lo = (b[i + 1] as char).to_digit(16)?;
+        out.push(((hi << 4) | lo) as u8);
+        i += 2;
+    }
+    Some(out)
+}
+
+fn proof_span(html: &str) -> Option<(usize, usize)> {
+    let marker = "<meta name=\"merkle-proof\" content=\"";
+    let start = html.find(marker)? + marker.len();
+    let end = html[start..].find('"')? + start;
+    Some((start, end))
+}
+
+fn strip_proof(html: &str) -> String {
+    match proof_span(html) {
+        Some((a, b)) => format!("{}{}{}", &html[..a], "", &html[b..]),
+        None => html.to_string(),
+    }
+}
+
+fn extract_proof(html: &str) -> Option<String> {
+    let (a, b) = proof_span(html)?;
+    Some(html[a..b].to_string())
+}
+
+fn leaf_hash(rel: &str, data: &[u8]) -> [u8; 32] {
+    if rel.ends_with(".html") {
+        let text = String::from_utf8_lossy(data);
+        sha256(strip_proof(&text).as_bytes())
+    } else {
+        sha256(data)
+    }
+}
+
+fn page(
+    title: &str,
+    body: &str,
+    slug: &str,
+    prefix: &str,
+    css_name: &str,
+    sri: &str,
+    proof: &str,
+) -> String {
     let home_link = if slug == "index" {
         String::new()
     } else {
@@ -601,6 +721,7 @@ fn page(title: &str, body: &str, slug: &str, prefix: &str, css_name: &str, sri: 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="merkle-proof" content="{proof}">
 <title>{}</title>
 <link rel="stylesheet" href="{prefix}{css_name}" integrity="{sri}">
 </head>
@@ -671,7 +792,7 @@ fn build(root: &Path) {
             fail(&format!("{}: not a regular file", p.display()));
         }
     }
-    let mut articles: Vec<(String, String, String)> = Vec::new();
+    let mut articles: Vec<(String, String, String, String)> = Vec::new();
     for path in entries
         .iter()
         .filter(|p| p.extension().map(|e| e == "md").unwrap_or(false))
@@ -686,17 +807,12 @@ fn build(root: &Path) {
         } else {
             title
         };
-        let html = page(&title, &md_to_html(&body), &slug, "../", &css_name, &sri);
-        w(
-            &dist.join("a").join(format!("{slug}.html")),
-            html.as_bytes(),
-        );
-        articles.push((slug, title, date));
+        articles.push((slug, title, date, md_to_html(&body)));
     }
     articles.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     let items: String = articles
         .iter()
-        .map(|(s, t, d)| {
+        .map(|(s, t, d, _)| {
             format!(
                 "<li><a href=\"a/{}.html\">{}</a> <span class=\"meta\">{}</span></li>",
                 esc(s),
@@ -708,9 +824,16 @@ fn build(root: &Path) {
     let index_body = format!(
         "<h1>個人檔案室</h1><p class='meta'>permanent record · text only</p><ul>{items}</ul>"
     );
+    for (slug, title, _, body_html) in &articles {
+        let html = page(title, body_html, slug, "../", &css_name, &sri, "");
+        w(
+            &dist.join("a").join(format!("{slug}.html")),
+            html.as_bytes(),
+        );
+    }
     w(
         &dist.join("index.html"),
-        page("個人檔案室", &index_body, "index", "", &css_name, &sri).as_bytes(),
+        page("個人檔案室", &index_body, "index", "", &css_name, &sri, "").as_bytes(),
     );
     w(&dist.join(&css_name), CSS.as_bytes());
     let wk = dist.join(".well-known");
@@ -743,12 +866,13 @@ fn build(root: &Path) {
         HEADERS_TEXT.replace("__CSS_NAME__", &css_name).as_bytes(),
     );
     let mut required_files: Vec<String> = vec![
+        "MERKLE_ROOT".into(),
         "index.html".into(),
         "_headers".into(),
         ".well-known/security.txt".into(),
         css_name.clone(),
     ];
-    for (slug, _, _) in &articles {
+    for (slug, _, _, _) in &articles {
         required_files.push(format!("a/{slug}.html"));
     }
     required_files.sort();
@@ -756,6 +880,61 @@ fn build(root: &Path) {
         &dist.join("EXPECTED"),
         (required_files.join("\n") + "\n").as_bytes(),
     );
+    let mut leaf_files = Vec::new();
+    walk(&dist, &mut leaf_files);
+    leaf_files.sort();
+    let mut leaves: Vec<[u8; 32]> = Vec::new();
+    let mut leaf_rels: Vec<String> = Vec::new();
+    for f in &leaf_files {
+        if f.is_symlink() {
+            fail(&format!("{}: symlink in dist", f.display()));
+        }
+        let rel = f
+            .strip_prefix(&dist)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == "MERKLE_ROOT" {
+            continue;
+        }
+        let data = fs::read(f).unwrap_or_else(|e| fail(&format!("{}: {e}", f.display())));
+        leaves.push(leaf_hash(&rel, &data));
+        leaf_rels.push(rel);
+    }
+    let levels = merkle_levels(&leaves);
+    let root_hash = levels
+        .last()
+        .and_then(|l| l.first())
+        .copied()
+        .unwrap_or([0u8; 32]);
+    w(
+        &dist.join("MERKLE_ROOT"),
+        format!("{}\n", hex(&root_hash)).as_bytes(),
+    );
+    for (slug, title, _, body_html) in &articles {
+        let rel = format!("a/{slug}.html");
+        let idx = leaf_rels.iter().position(|r| r == &rel).unwrap();
+        let proof = merkle_proof(&levels, idx);
+        let html = page(title, body_html, slug, "../", &css_name, &sri, &proof);
+        w(
+            &dist.join("a").join(format!("{slug}.html")),
+            html.as_bytes(),
+        );
+    }
+    {
+        let idx = leaf_rels.iter().position(|r| r == "index.html").unwrap();
+        let proof = merkle_proof(&levels, idx);
+        let html = page(
+            "個人檔案室",
+            &index_body,
+            "index",
+            "",
+            &css_name,
+            &sri,
+            &proof,
+        );
+        w(&dist.join("index.html"), html.as_bytes());
+    }
     let mut files = Vec::new();
     walk(&dist, &mut files);
     files.sort();
@@ -1169,11 +1348,18 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
                 .replace('\\', "/"),
         );
     }
-    let mut required: Vec<String> = vec!["EXPECTED".into(), "SHA256SUMS".into()];
-    let mut expected_files: HashSet<String> = ["EXPECTED", "SHA256SUMS", "SHA256SUMS.sig"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut required: Vec<String> =
+        vec!["EXPECTED".into(), "SHA256SUMS".into(), "MERKLE_ROOT".into()];
+    let mut expected_files: HashSet<String> = [
+        "EXPECTED",
+        "SHA256SUMS",
+        "SHA256SUMS.sig",
+        "MERKLE_ROOT",
+        "MERKLE_ROOT.sig",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     match fs::read_to_string(dist.join("EXPECTED")) {
         Ok(text) => {
             for line in text.lines() {
@@ -1227,6 +1413,8 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             || rel == "EXPECTED"
             || rel == "SHA256SUMS"
             || rel == "SHA256SUMS.sig"
+            || rel == "MERKLE_ROOT"
+            || rel == "MERKLE_ROOT.sig"
             || rel == ".well-known/security.txt"
             || article_ok
             || css_ok;
@@ -1240,7 +1428,7 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
                 "{rel}: file not in EXPECTED (completeness bijection)"
             ));
         }
-        if rel == "SHA256SUMS" || rel == "SHA256SUMS.sig" {
+        if rel == "SHA256SUMS" || rel == "SHA256SUMS.sig" || rel == "MERKLE_ROOT.sig" {
             continue;
         }
         let data = fs::read(f).unwrap_or_default();
@@ -1257,10 +1445,55 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
         }
         Err(_) => errs.push("SHA256SUMS missing".into()),
     }
+    match fs::read_to_string(dist.join("MERKLE_ROOT")) {
+        Ok(root_text) => {
+            let root_hex = root_text.trim();
+            let mut leaves: Vec<[u8; 32]> = Vec::new();
+            let mut leaf_rels: Vec<String> = Vec::new();
+            let mut sorted_files = allowed_files.clone();
+            sorted_files.sort();
+            for rel in &sorted_files {
+                if matches!(
+                    rel.as_str(),
+                    "MERKLE_ROOT" | "MERKLE_ROOT.sig" | "SHA256SUMS" | "SHA256SUMS.sig"
+                ) {
+                    continue;
+                }
+                let data = fs::read(dist.join(rel)).unwrap_or_default();
+                leaves.push(leaf_hash(rel, &data));
+                leaf_rels.push(rel.clone());
+            }
+            let levels = merkle_levels(&leaves);
+            let computed = levels
+                .last()
+                .and_then(|l| l.first())
+                .map(|h| hex(h))
+                .unwrap_or_default();
+            if computed != root_hex {
+                errs.push("MERKLE_ROOT does not match recomputed tree".into());
+            } else if let Some(root_bytes) = hex_decode(root_hex) {
+                if root_bytes.len() == 32 {
+                    let root_arr: [u8; 32] = root_bytes.try_into().unwrap();
+                    for (rel, leaf) in leaf_rels.iter().zip(leaves.iter()) {
+                        if !rel.ends_with(".html") {
+                            continue;
+                        }
+                        let text = fs::read_to_string(dist.join(rel)).unwrap_or_default();
+                        match extract_proof(&text) {
+                            Some(proof) if merkle_verify(leaf, &proof, &root_arr) => {}
+                            _ => errs.push(format!("{rel}: merkle proof invalid")),
+                        }
+                    }
+                }
+            }
+        }
+        Err(_) => errs.push("MERKLE_ROOT missing".into()),
+    }
+
     if unsigned_ok {
         eprintln!("warning: --unsigned-ok given, signature requirement waived");
     } else if !verify_signature(root) {
-        errs.push("missing or invalid SHA256SUMS signature (run ./site sign)".into());
+        errs.push("missing or invalid manifest signature (run ./site sign)".into());
     }
     errs
 }
@@ -1311,7 +1544,7 @@ fn regular_file(p: &Path) -> bool {
 const PRINCIPAL: &str = "site-maintainer";
 
 fn verify_signature(root: &Path) -> bool {
-    verify_one(root, "SHA256SUMS")
+    verify_one(root, "SHA256SUMS") && verify_one(root, "MERKLE_ROOT")
 }
 
 fn verify_one(root: &Path, sums_name: &str) -> bool {
@@ -1355,7 +1588,7 @@ fn sign(root: &Path) -> ! {
         fail("allowed-signers missing in repo root");
     }
     sign_with_key(root, &key);
-    eprintln!("signed and verified SHA256SUMS.sig");
+    eprintln!("signed and verified SHA256SUMS.sig and MERKLE_ROOT.sig");
     exit(0);
 }
 
@@ -1365,20 +1598,22 @@ fn sign_with_key(root: &Path, key: &str) {
         fail(&format!("dist does not pass check: {}", errs[0]));
     }
     let keygen = env::var("SSH_KEYGEN_BIN").unwrap_or_else(|_| "ssh-keygen".into());
-    let sums = root.join("dist/SHA256SUMS");
-    if !regular_file(&sums) {
-        fail("dist/SHA256SUMS missing; run build first");
-    }
-    let sig = format!("{}.sig", sums.to_str().unwrap());
-    let _ = fs::remove_file(&sig);
-    let st = Command::new(&keygen)
-        .args(["-Y", "sign", "-f", key, "-n", "site"])
-        .arg(sums.to_str().unwrap())
-        .stdin(std::process::Stdio::null())
-        .status();
-    match st {
-        Ok(s) if s.success() && regular_file(Path::new(&sig)) => {}
-        _ => fail("signing SHA256SUMS failed"),
+    for sums_name in ["SHA256SUMS", "MERKLE_ROOT"] {
+        let sums = root.join("dist").join(sums_name);
+        if !regular_file(&sums) {
+            fail(&format!("dist/{sums_name} missing; run build first"));
+        }
+        let sig = format!("{}.sig", sums.to_str().unwrap());
+        let _ = fs::remove_file(&sig);
+        let st = Command::new(&keygen)
+            .args(["-Y", "sign", "-f", key, "-n", "site"])
+            .arg(sums.to_str().unwrap())
+            .stdin(std::process::Stdio::null())
+            .status();
+        match st {
+            Ok(s) if s.success() && regular_file(Path::new(&sig)) => {}
+            _ => fail(&format!("signing {sums_name} failed")),
+        }
     }
     if !verify_signature(root) {
         fail("signature does not verify against allowed-signers");
@@ -2502,9 +2737,17 @@ mod tests {
 
     #[test]
     fn index_page_has_no_self_link() {
-        let idx = page("t", "<p>x</p>", "index", "", "style.x.css", "sha384-x");
+        let idx = page("t", "<p>x</p>", "index", "", "style.x.css", "sha384-x", "");
         assert!(!idx.contains("href=\"index.html\""));
-        let art = page("t", "<p>x</p>", "sample", "../", "style.x.css", "sha384-x");
+        let art = page(
+            "t",
+            "<p>x</p>",
+            "sample",
+            "../",
+            "style.x.css",
+            "sha384-x",
+            "",
+        );
         assert!(art.contains("href=\"../index.html\""));
     }
 

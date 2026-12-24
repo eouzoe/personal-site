@@ -24,3 +24,7 @@ __pycache__/
 !/display/out/verify-pkg/
 !/display/out/verify-pkg/verify_wasm.js
 !/display/out/verify-pkg/verify_wasm_bg.wasm
+
+/AGENTS.md
+/alchemy.run.ts
+/build-dist.nu

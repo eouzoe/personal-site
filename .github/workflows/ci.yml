@@ -180,8 +180,9 @@ jobs:
       - run: ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s docs/2026-12-23-verify.md.sig < docs/2026-12-23-verify.md
       - run: |
           snap=$(git log -1 --format=%H -- docs/2026-12-23-verify.md)
-          if git rev-parse "$snap~1^{tree}" >/dev/null 2>&1; then
-            test "$(git rev-parse $snap~1^{tree})" = "$(grep '^tree:' docs/2026-12-23-verify.md | awk '{print $2}')"
+          tree_ref="${snap}~1^{tree}"
+          if git rev-parse "$tree_ref" >/dev/null 2>&1; then
+            test "$(git rev-parse "$tree_ref")" = "$(grep '^tree:' docs/2026-12-23-verify.md | awk '{print $2}')"
           fi
   workflow-lint:
     needs: prcheck
@@ -266,6 +267,6 @@ jobs:
           pattern: repro-*
           merge-multiple: true
       - run: |
-          first=$(cat */root.txt | head -1)
-          for f in */root.txt; do test "$(cat $f)" = "$first" || { echo "mismatch $f"; exit 1; }; done
+          first=$(cat -- ./*/root.txt | head -n 1)
+          for f in ./*/root.txt; do test "$(cat -- "$f")" = "$first" || { echo "mismatch $f"; exit 1; }; done
           echo "all repro roots equal: $first"

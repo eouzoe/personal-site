@@ -1,0 +1,114 @@
+id = "002"
+title = "真相源生成鏈、掃描器證明與可證部署"
+opened = "2026-12-23"
+topics = ["formal", "policy", "deploy"]
+affects = ["main.rs", "formal/spec.lean", "policy.ncl", "docs/architecture.md", "verify-all"]
+
+why = """
+決策見 docs/architecture.md：政策真相源改採 Nickel（policy.ncl）宣告層＋Lean 語意層＋Rust 生成層；
+claims 寫成 claims.toml 由 ./site claims 強制核對等級；掃描器與 resolve 的證明升級為狀態機與 iff 分類；
+部署以 verify-deploy.py 對線上站驗標頭與簽章。文件只記錄當下想法，事實以程式碼、測試與網路查證為準。
+"""
+
+facts = [
+  "cue-rust 0.2.0（2026-06）純 Rust CUE 實作存在但採用極小；官方 Rust API 未完成（cue-lang/cue#3102）；cue-rs 仍需 Go 工具鏈。",
+  "Nickel 為 Rust 實作、單一二進位可由 Nix 取得、contracts 可強制形狀、匯出 JSON/TOML（nickel-lang.org 文件，2026-12-23 查證）。",
+  "chrono 已軟棄用（RUSTSEC-2026-0543），官方推薦 jiff 或 time；本專案日期僅需格式驗證，不引入日期庫（已改以 Python datetime 生成日期向量進版控，dev 依賴歸零）。",
+  "resolveSegs_no_dotdot 與 resolvePath_sound 已證明並以 11718 筆窮舉差分綁定 Rust resolve_path（2026-12-23）。",
+]
+
+thinking = """
+順序鐵律：先生成鏈（policy.ncl→JSON→Rust 表＋Lean 片段＋README 片段，比對測試防漂移），再 claims engine（棘輪外化），
+再證明升級（掃描器狀態機、url iff、RLE 有界），最後部署驗證。每一級的宣稱等級不得超過已落地證據。
+"""
+
+suggestion = """
+1. policy-generation 先行：後續 claims 與證明都讀它的產出。
+2. scanner-proof 以抽出純函數 scan_html 為前提；抽不出就先寫差分模糊（md_to_html 產出必過掃描器），證明後置。
+3. verify-deploy 依賴部署目標決策（網域），列 blocked 到使用者給值。
+"""
+
+unknowns = [
+  "部署目標網域與帳號（ask=him，推送時給）。",
+  "Nickel 在 Nix 中的釘版方式（nixpkgs nickel 套件版本與 rust-toolchain 無關，建置期工具）。",
+]
+
+adr = "none：決策理由在 docs/architecture.md「真相源格式決策」節"
+
+[[stage]]
+name = "policy-generation"
+who = "him"
+role = "工程"
+does = "建立 policy.ncl（allowlist、預算、token）；Rust 生成器由其匯出產生 Rust 常數表與 README 片段；漂移由比對測試擋下"
+needs = []
+gives = "policy.ncl＋生成器＋漂移測試"
+check = "改壞 policy.ncl 一個值後比對測試必須變紅；cargo test 全綠"
+run = "cargo test --offline"
+state = "ready"
+owner = ""
+brief = "Nickel 只作建置期工具，不進出貨依賴。"
+
+[[stage]]
+name = "claims-engine"
+who = "him"
+role = "工程"
+does = "claims.toml（每條：id、level、command）＋ ./site claims 逐條執行並核對「宣稱等級 ≤ 證據等級」；README 宣稱表由它輸出"
+needs = ["policy-generation"]
+gives = "./site claims 子命令＋claims.toml"
+check = "./site claims 全通過 exit 0；手動把一條 level 調高後必須 exit 1"
+run = "./target/release/site claims"
+state = "ready"
+owner = ""
+brief = "加密命令以清單形式寫在 toml，不經 shell 拼接。"
+
+[[stage]]
+name = "scanner-proof"
+who = "him"
+role = "工程"
+does = "check_inner 掃描迴圈抽為純函數 scan_html；Lean 定義 WellFormed 文法並證「接受 ⟹ 無 script/handler/註解且屬性 ⊆ allowlist」；差分向量綁定"
+needs = ["policy-generation"]
+gives = "scan_html＋Lean 定理＋差分向量"
+check = "lean 編譯 exit 0 且公理釘選無 sorryAx；cargo test 差分全綠；變異 esc/掃描器任一處測試變紅"
+run = "cargo test --offline"
+state = "ready"
+owner = ""
+brief = "抽取前先有完整的 e2e 篡改矩陣當安全網（已存在）。"
+
+[[stage]]
+name = "url-iff-and-rle"
+who = "him"
+role = "工程"
+does = "Lean 證 urlOk true 集合 iff 分類；Kani 證 rle_decode_into 對任意位元組不 panic 不越界；Lean RLE 模型與 Rust 語意差異明示或刪除"
+needs = ["scanner-proof"]
+gives = "iff 定理＋Kani harness 實跑證據"
+check = "cargo kani --harness rle_decode_bounded exit 0；lean 公理釘選涵蓋新定理"
+run = "cargo test --offline"
+state = "ready"
+owner = ""
+brief = "RLE harness 輸入用固定位元組陣列＋unwind 常數（官方模式）。"
+
+[[stage]]
+name = "mutation-score"
+who = "him"
+role = "工程"
+does = "dist 突變矩陣自動化：每種突變（加檔、刪檔、改連結、換屬性、注入 handler、加註解、改 CSS、改 header、symlink、超限）都必須讓 check exit 非 0，輸出 N/N"
+needs = ["scanner-proof"]
+gives = "mutation score 報告（進 verify-all）"
+check = "故意放寬一條 check 後 mutation score 必須下降且 verify-all 變紅"
+run = "./verify-all"
+state = "ready"
+owner = ""
+brief = "突變在測試內對暫存 dist 進行，不碰工作樹。"
+
+[[stage]]
+name = "verify-deploy"
+who = "him"
+role = "工程"
+does = "verify-deploy.py：對線上 URL 驗 header、逐頁比對 SHA256SUMS/SHA3SUMS 與簽章、crawl 死連結；部署走 Alchemy StaticSite"
+needs = ["mutation-score"]
+gives = "verify-deploy.py＋首次線上驗證報告"
+check = "對部署後 URL 實跑 exit 0；改線上檔案一字後重跑必須 exit 1"
+run = "python3 verify-deploy.py"
+state = "blocked"
+owner = ""
+brief = "blocked 原因：網域與部署帳號未定（ask=him）。"

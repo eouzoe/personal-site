@@ -1,0 +1,187 @@
+id = "001"
+title = "宣稱棘輪：每條宣稱錨定可執行測試，結果必大於宣稱"
+opened = "2026-12-23"
+topics = ["formal", "ci", "claims"]
+affects = ["main.rs", "formal/spec.lean", "formal/verify.rs", ".github/workflows/ci.yml", "display/", "content/sample.md", "security.txt", "README.md", ".gitignore"]
+
+why = """
+審計 N1-N12 與 V2、F2、F4、F11、F14-F17 指出：宣稱強度大於實際覆蓋（CI 必掛、快取假重現、規格與實作有實證分歧、影子證明、範例文章說假話）。
+本單把每個宣稱改寫成 contract.guarantees 並錨定到一個會紅燈的檢查；檢查不存在時，宣稱等級在單上降級，不靠自述。
+棘輪規則：guarantees 的 level 不得高於其綁定證據的等級（proven=3 需證明綁定到出貨碼；tested=2 需測試實跑且變異實證咬人；checked=1 需閘門在 CI 實跑）；
+刪測試或降級證據時必須同步降級宣稱，否則驗收打回。
+
+閘門管線（使用者 2026-12-23 定）：驗證異步進行，不阻礙任務施工；紅燈擋的是晉升不是開工。
+L0 本地任務結束即跑（快速：相關單元測試）；L1 本地 pre-commit（完整本地 PR 檢查：test/clippy/fmt/lean 向量穩定）；
+L2 推送 temp 分支正式 CI；L3 合併 dev 前閘門；L4 nightly 定版推送；L5 canary 全量重型測驗（Kani 全 harness、VM 建置）；
+main 合併不靠重複驗證，靠親自審核變更、changelog、tag 與破壞性修改。
+CI 成本原則：每層只補下層缺的觀測面，不重複全量；排隊與審查排程由工作系統佇列處理（重構中，本單先以分支層級表達）。
+"""
+
+facts = [
+  "N1：ci.yml native 兩步未先 build 出 dist，乾淨副本實測 CHECK FAILED dist missing exit 1（審計實跑）。",
+  "N2：fast job 第二次 nix-build 命中 store 快取，readlink 比對無法證明可重現（審計實跑）。",
+  "N3：formal job curl elan-init.sh master 未釘版；kani job 未釘版、continue-on-error、只跑一條已不存在的 harness 名 esc_neutralizes_markup。",
+  "N5：https://a\\u{00a0}b.com/ Rust url_ok=false 但 Lean urlOk=true（審計實跑 #eval），Unicode 空白分歧；20 條向量全 ASCII。",
+  "本單成立前實測：cargo test 11/11、Lean #guard_msgs 公理釘選 8 定理、Kani slug_policy 434 項 0 失敗、esc_char_table_safe 2409 項 0 失敗（皆 cover SATISFIED）。",
+  "S8/N8：.devenv/ 與 .work-system-rust/audit/*.jsonl 在 commit 288d04a 樹內（git ls-tree）；git clone 拿到空目錄（HEAD exit 128，refs 僅 refs/jj/keep/*）。",
+]
+
+thinking = """
+把「宣稱」當成可證偽的負債：每條宣稱必須附一個具體檢查指令與預期紅燈樣態，且要做過變異實證（改壞實作 → 檢查真的變紅）才算數。
+順序：先修 CI（證據的運輸管道本身是假的，後面所有宣稱都無效）→ 再對齊規格與實作 → 再把 check 核心變成可測 → 再處理 Verus 綁定與 display 可重現 → 最後是版控與內容誠實。
+security.txt 真網域與 commit 落地是使用者決策，列 unknowns 的 ask=him，不由工程師代填。
+"""
+
+suggestion = """
+1. ci-green-real 先行：後續段落的證據都靠它運輸，不可跳。
+2. spec-impl-align：兩邊統一 ASCII-only 空白語意（讀者是工程師，Unicode 空白不進 URL），並生成窮舉 ASCII 向量。
+3. check-core-tests：先重構回傳錯誤清單再加表驅動測試；href 解析與目標存在性是 F2 的根，必須與 footer 自我連結（F17）一起修。
+4. verus-shipped：生成式連結（CI 由共用檔生成 verify.rs 再證）優先於 include! 實驗；失敗時降級為現行字串釘選並明寫。
+5. repo-hygiene 的 commit 落地段在使用者回答 unknowns 前不得動工。
+"""
+
+unknowns = [
+  "security.txt 真值（使用者 2026-12-23 定：無網域、信箱不公開，先用模板，推送時再給；repo-hygiene 段的 S6 部分維持 blocked 到推送時點）。",
+  "main 落地成 commit：使用者已同意管線方向但未明確授權當下 commit；spawn_stage 實測因無 HEAD 失敗（fatal: invalid reference: HEAD），在授權前各段由主工作樹直接施工。",
+  "Verus 直接證出貨 esc_char 的可行路徑（include! 實驗已證 exec 函數不能出現在 ensures，見第十一輪實測）：採生成式連結或維持降級宣稱，由該段研究後定案。",
+  "protocol_relative_rejected harness 已於 2026-12-23 刪除（逾時未解且不在任何執行清單，屬死代碼）；協定相對 URL 的拒絕由 Lean 定理與差分向量覆蓋。",
+]
+
+adr = "none：本倉庫無 ADR 檔案；決策紀錄在 docs/REVIEW-2026-12-23.md 待建立的現況索引（見 repo-hygiene 段）"
+
+[contract]
+target = "protection"
+protects = "讀者與維護者不被未實現的宣稱誤導；網站完整性與連結正確性"
+inside = ["main.rs 建置與檢查管線", "formal/ 規格與向量", ".github/workflows/ci.yml 證據運輸", "display/ 可重現建置"]
+outside = ["正式部署的 TLS 與真網域（使用者決策）", "VM 完整建置耗時驗證"]
+
+[[contract.guarantees]]
+id = "ci-runs-green-for-real"
+level = 1
+text = "CI 每一步（native dist 建置、fast 重現、display 測試）都在乾淨環境真的執行且結果可見；失敗不被吞噬（無 || true、無無理由 continue-on-error）"
+
+[[contract.guarantees]]
+id = "spec-impl-same-policy"
+level = 2
+text = "Lean urlOk 與 Rust url_ok 在 ASCII 域窮舉等價（生成向量全跑），Unicode 空白分歧消除（absence：向量中不存在無人執行的案例）"
+
+[[contract.guarantees]]
+id = "check-catches-tamper"
+level = 2
+text = "check 對缺檔、壞標籤、死連結、越界連結、未閉合標籤回非零碼；build→check 端到端測試含篡改案例（property：種子可重播的變異矩陣）"
+
+[[contract.guarantees]]
+id = "verus-binds-shipped-table"
+level = 1
+text = "Verus 證明對象與出貨 esc_char 為同一來源（生成式）或明示降級；宣稱為 tested 而非 proven 直到綁定成立"
+
+[[contract.guarantees]]
+id = "fresh-clone-builds"
+level = 2
+text = "新 clone 依 README 一鍵建置 display demo（含 SRI 計算）並啟動；缺字型時錯誤訊息指出環境需求（example）"
+
+[[contract.guarantees]]
+id = "tree-clean-cloneable"
+level = 1
+text = "版控樹無 .devenv/.work-system-rust 二進位與 audit 檔（absence）；clone 可達 main（使用者授權後）"
+
+[[contract.threats]]
+id = "stale-claim"
+when = "程式漂移但宣稱未同步降級"
+then = "綁定的檢查必須變紅；變異實證證明該檢查咬人"
+
+[[contract.threats]]
+id = "silent-ignore"
+when = "CI 步驟失敗被遮罩或 job 本身吃快取"
+then = "該步視為未執行，宣稱等級自動降為 0 並在工單明列"
+
+[[stage]]
+name = "ci-green-real"
+who = "him"
+role = "工程"
+does = "N1：native 兩步先 ./site_c 建 dist 再 check；N2：fast 改 nix-build --check 或刪產出強制重建比對；N3：elan-init 釘版+sha256、kani 釘版、Kani 只跑已證可完成且綁定的 harness（esc_char_table_safe、slug_policy，皆已在本機實測 exit 0），protocol 維持非閘門並註明逾時；N4：新增 display 測試 job（cargo test -p display-core + display-build --offline）；N11：README 預覽改綁 127.0.0.1"
+needs = []
+gives = "ci.yml 全綠且無遮罩；乾淨副本實跑一次 workflow 等價指令全 exit 0 的證據"
+check = "在乾淨副本依 ci.yml 指令順序實跑 native 兩步、display 測試、nix --check，全部 exit 0 且無 dist missing；fast 兩建置路徑來自 --check 而非快取"
+run = "nix-shell dev-shell.nix --run 'cargo test --offline'"
+state = "done"
+owner = ""
+brief = "動工前先在乾淨副本重現 N1 紅燈，修完同路徑重現綠燈並留證據在本單。"
+
+[[stage]]
+name = "spec-impl-align"
+who = "him"
+role = "工程"
+does = "N5：Rust url_ok 的 char::is_whitespace 改 ASCII 空白判定（u8 層級），Lean 端維持並在 spec 註明 ASCII 域；生成窮舉向量：所有單字元 0..128 插入 url 模板的案例由 Lean 產生、Rust 差分全跑；protocol harness 之外的 http:// 拒絕與 https host 驗證（F16）維持現行政策並以向量釘住"
+needs = ["ci-green-real"]
+gives = "ASCII 窮舉向量檔與差分測試全綠；Unicode 空白案例兩邊一致（false）的見證定理"
+check = "cargo test differential 全跑窮舉向量 exit 0；把 Rust 判定改回 Unicode 的變異副本必須讓差分測試變紅（實證後還原）"
+run = "cargo test --offline differential"
+state = "done"
+owner = ""
+brief = "向量由 Lean --run 產生並入版控，禁止手寫期望值。"
+
+[[stage]]
+name = "check-core-tests"
+who = "him"
+role = "工程"
+does = "check 重構為回傳錯誤清單的純函數（N9）；表驅動單元測試覆蓋掃描器（未閉合標籤、註解、壞屬性）；href 依頁面所在目錄解析並驗目標存在（F2：文章頁 a/other.html 拒絕、首頁 ../index.html 拒絕）；F17 首頁 footer 不再自我連結；F14 walk 與 build 寫入改 fail(2) 不 panic；F11 未知子命令 exit 2；F15 inline 改預計算位置清單並加計時回歸測試；N10 markdown_block_order 改用真實段落順序案例並以變異實證（還原舊錯 → 測試紅）"
+needs = ["ci-green-real"]
+gives = "check 單元測試矩陣 + build→check 端到端測試（含缺檔/死連結/越界三種篡改）"
+check = "cargo test check 測試全綠；三種篡改副本實跑 ./site check 皆 exit 1；變異還原 F1 舊錯後 markdown_block_order 變紅"
+run = "cargo test --offline"
+state = "done"
+owner = ""
+brief = "重構與加測試同段完成才有證據；只改名不算。"
+
+[[stage]]
+name = "verus-shipped"
+who = "him"
+role = "工程"
+does = "V2：esc_char 抽到單一來源檔 formal/esc_char.rs，main.rs include 之；verify.rs 改由生成器產生（共用檔 + 證明塊拼接），CI 跑生成器後再 verus；生成檔與版控檔不一致時測試變紅。生成式不可行則降級維持現行字串釘選並把 contract 宣稱降為 tested"
+needs = ["spec-impl-align"]
+gives = "Verus 證明對象與出貨碼同源的證據（生成指令 + verus exit 0），或降級聲明"
+check = "改壞 formal/esc_char.rs 一字後，生成比對測試必須變紅；verus 對生成檔 exit 0 且 2/2 無 admit"
+run = "cargo test --offline verus_shadow"
+state = "done"
+owner = ""
+brief = "include! 直連已實測不可行（exec 函數不能出現在 ensures），不要重走。"
+
+[[stage]]
+name = "display-reproducible"
+who = "him"
+role = "工程"
+does = "N6：demo.html/demo.js/demo.css 納入版控為來源檔（移出 out/ 或改生成器），SRI 由建置程式計算寫入，禁止手貼雜湊；N7：只載入真正使用的字型或提供字型搜尋清單並在缺失時給可行動錯誤；README 加 display 建置與啟動節（綁 127.0.0.1）"
+needs = ["ci-green-real"]
+gives = "新 clone 依 README 在乾淨目錄建出 demo 且 serve.py 首頁 200 的實測證據"
+check = "乾淨副本：依 README 指令建置後 curl demo.html 200、demo.js SRI 與檔案雜湊一致；刪一字型環境變數時錯誤訊息可行動"
+run = "cargo test --offline -p display-core"
+state = "done"
+owner = ""
+brief = "out/ 維持忽略；來源與產物分離。"
+
+[[stage]]
+name = "repo-hygiene"
+who = "him"
+role = "工程"
+does = "S8：.devenv/ 與 .work-system-rust/ 移出版控（git rm --cached 需使用者授權後進行）；N8：main 落地 commit（授權後）；D1/D2：校正 content/sample.md 兩句假話（外部 CSS 兩請求、預算由 check 檢查）；S6：security.txt 換真網域（使用者給值後）；N12：docs/ 舊報告加現況索引一行指向本單；README 加宣稱矩陣表（proven/tested/checked/signed/reproducible 對照 guarantees id）"
+needs = ["check-core-tests", "display-reproducible"]
+gives = "乾淨樹（git ls-tree 無二進位 cache 與 audit 檔）、誠實的 sample.md、README 宣稱矩陣"
+check = "git ls-tree 無 .devenv/.work-system-rust 路徑；grep sample.md 無「樣式內嵌」「建置會失敗」假句；clone 副本可達 main（授權段）"
+run = "git ls-tree -r HEAD --name-only | grep -E '^\\.(devenv|work-system-rust)/' ; test $? -eq 1"
+state = "blocked"
+owner = ""
+brief = "部分完成（2026-12-23）：.devenv/.work-system-rust 已 untrack、sample.md 兩句假話已校正、REVIEW 已加現況索引、v2 倉庫已落地 commit 並建 main。state 維持 blocked，直到推送 GitHub 與 security.txt 真值（推送時給）完成。"
+
+[[stage]]
+name = "verify-all"
+who = "him"
+role = "工程"
+does = "加分：./verify-all 一鍵重跑 Lean（含 #guard_msgs）+ Verus + Kani 兩 harness + Miri + Nix + display 測試，輸出單頁報告（每項指令、exit code、輸出雜湊）；報告本身可被簽名（沿用 ssh-keygen 流程）"
+needs = ["ci-green-real", "spec-impl-align", "check-core-tests", "verus-shipped", "display-reproducible"]
+gives = "第三方在自己機器一次重跑全鏈的腳本與樣本報告"
+check = "乾淨副本跑 ./verify-all 全 exit 0；任一子項人为改壞時報告該項 FAIL 且總退出碼非 0"
+run = "./verify-all"
+state = "done"
+owner = ""
+brief = "證據鏈的終點：報告裡每行都對應 contract.guarantees 的 id。"

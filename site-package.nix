@@ -9,7 +9,7 @@ pkgs.stdenv.mkDerivation {
     root = ./.;
     fileset = pkgs.lib.fileset.unions [
       (pkgs.lib.fileset.fileFilter
-        (f: builtins.elem f.name [ "main.rs" "security.txt" ])
+        (f: builtins.elem f.name [ "main.rs" "security.txt" "allowed-signers" ])
         ./.)
       ./content
       (pkgs.lib.fileset.fileFilter (f: builtins.elem f.name [ "verify_wasm.js" "verify_wasm_bg.wasm" ]) ./display/out/verify-pkg)

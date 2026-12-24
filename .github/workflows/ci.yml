@@ -184,7 +184,7 @@ jobs:
           python3 -m http.server 8793 --bind 127.0.0.1 -d dist &
           sleep 2
           bun browser-check.mjs http://127.0.0.1:8793
-      - run: curl -sSfL https://repo1.maven.org/maven2/nu/validator/validator/26.12.22/validator-26.12.22.jar -o /tmp/vnu.jar && sha256sum -c <<< 'fffe8cdec51c62dc47d599180bfbd9b0c7e03ce208f7bde681450a5a4315f571  /tmp/vnu.jar' && java -jar /tmp/vnu.jar --errors-only dist/index.html dist/a/sample.html
+      - run: curl -sSfL https://github.com/validator/validator/releases/download/latest/vnu.jar -o /tmp/vnu.jar && sha256sum -c <<< 'c1ff73b3d2c7977738f303e4d532d7ce8e10aa8bcbee21b5ea2324fbb6ee6b42  /tmp/vnu.jar' && java -jar /tmp/vnu.jar --errors-only dist/index.html dist/a/sample.html
       - run: ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s docs/2026-12-23-verify.md.sig < docs/2026-12-23-verify.md
       - run: |
           snap=$(git log -1 --format=%H -- docs/2026-12-23-verify.md)

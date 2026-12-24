@@ -12,7 +12,7 @@
 | 單一類別 | 一個 PR 只能落在一個類別：site／formal／display／nix／ci／docs | 單一邏輯變更 |
 | Commit 標題 | Conventional Commits 英文標題（`feat(site): ...` 等），全 ASCII、≤72 字 | 不點開就知道做什麼 |
 
-執行方式：本機先跑 `./site prcheck`（預設比對 `main`）；推送到 `temp` 分支後 CI 的 `prcheck` job 重跑同一支檢查（廉價、先行）。
+執行方式：本機先跑 `./site prcheck`（預設比對 `main`）；推送到 `pr/<slug>` 分支後 CI 的 `prcheck` job 重跑同一支檢查（廉價、先行）。
 
 例外：倉庫初始匯入的歷史 commit（`feat(site): ...` 起的六連）早於本規則，檔案數與行數不回溯適用；規則只約束之後的每個 PR。
 
@@ -32,7 +32,21 @@ CI 的 `verifyall` job 與本機跑的是同一支 `./verify-all`，本機先跑
 
 ## 單寫入模型（刻意不做的事）
 
-本倉庫是單一寫入者（agent），沒有多人併發寫入、沒有外部 PR。因此刻意不做：併發模型檢查（loom 等，程式本身單執行緒，只有子程序呼叫）、分支保護與 CODEOWNERS 機制、PR 討論流程。閘門仍以分支名編碼等級（pr 快試 → dev 整合 → nightly 慢閘門 → canary 全量），但不為「多人協作」付任何成本。
+本倉庫是單一寫入者（agent），沒有多人併發寫入、沒有外部 PR。因此刻意不做：併發模型檢查（loom 等，程式本身單執行緒，只有子程序呼叫）、CODEOWNERS 與 PR 討論流程。`main` 由 GitHub ruleset 保護（必須 PR＋線性歷史＋prcheck/fast/native 必要檢查，admin bypass 僅供流程卡死時使用）；閘門仍以分支名編碼等級（pr 快試 → dev 整合 → nightly 慢閘門 → canary 全量）。
+
+## 審計協議（每支 PR 推送前，借鑑 Cloudflare security-audit-skill 的 diff-review 模式）
+
+每支 PR 推送前必跑兩道獨立審查，缺一不可：
+
+1. **獨立 subagent 審計**：審計員不得是變更的作者，prompt 必須包含：diff 範圍與基底、依 `docs/threat-model.md` 的攻擊者模型逐項檢查、攻擊類別清單（注入、路徑逃逸、供應鏈、CI 權限、生成檔混入、死引用、重複覆蓋），以及必答題「這些檔案該存在於公開倉庫嗎？生成的還是手寫？本地專用還是公開？」。審計員只讀不改，結論 PASS/FAIL 附證據。
+2. **作者親自第二檢**：作者逐項核對審計發現，區分「真缺陷／已排除／殘餘風險」，不照單全收也不忽略。
+
+原則（同上游）：
+
+- 審計員與作者分離是刻意設計——作者對自己選的框架有盲點（例：把檔案寫進 `pr_category` 白名單就自認合法）。
+- 發現必須指出攻擊路徑與影響；僅是防禦縱深缺口（上層已擋住）記為殘餘風險，不作阻擋項。
+- 發現清單與 baseline 只存本地（未追蹤），不進公開倉庫——未修的缺陷不公開。
+- 形式合規（prcheck 綠）不等於審計通過；兩者都要。
 
 ## 任務執行協議
 

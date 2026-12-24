@@ -2640,6 +2640,9 @@ mod tests {
                 "stale policy prefix with no tracked files: {pre}"
             );
         }
+        for f in &files {
+            assert!(tracked.contains(f), "stale policy file entry: {f}");
+        }
         for d in &deny {
             assert!(!tracked.contains(d), "denied file tracked: {d}");
         }

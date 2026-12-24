@@ -1,0 +1,15 @@
+[package]
+name = "display-build"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+display-core = { path = "../display-core" }
+fontdue = "0.9"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 2

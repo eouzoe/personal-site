@@ -1898,6 +1898,34 @@ mod tests {
     }
 
     #[test]
+    fn ci_structure() {
+        let y = include_str!(".github/workflows/ci.yml");
+        for job in [
+            "prcheck:",
+            "fast:",
+            "native:",
+            "formal:",
+            "display:",
+            "kani:",
+            "verifyall:",
+        ] {
+            assert!(y.contains(job), "ci.yml missing job {job}");
+        }
+        for branch in ["temp", "dev", "nightly", "canary", "main"] {
+            assert!(y.contains(branch), "ci.yml triggers missing {branch}");
+        }
+        assert!(y.contains("continue-on-error:"), "kani gating changed");
+        assert!(y.contains("canary"), "kani must block on canary");
+        assert!(y.contains("nightly"), "kani must block on nightly");
+        assert!(
+            y.contains("docs/2026-12-23-verify.md.sig"),
+            "snapshot signature check missing"
+        );
+        assert!(y.contains("fetch-depth: 0"), "prcheck needs full history");
+        assert!(y.contains("wasm-bindgen-0.2.130"), "wasm-bindgen pin missing");
+    }
+
+    #[test]
     fn valid_date_strict() {
         assert!(valid_date("2026-12-23"));
         assert!(!valid_date("--"));

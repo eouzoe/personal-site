@@ -17,4 +17,4 @@
 
 ## 跨機器/跨系統重現（Tier 3，nightly/canary/main 閘門）
 
-`repro-build` 矩陣（ubuntu-24.04 rustup、ubuntu-22.04 rustup、macos-14 rustup、ubuntu-24.04 nix/fenix）各建一次 `dist`，上傳 `MERKLE_ROOT`；`repro-compare` 下載全部並要求逐位元相等，任一腿不一致即紅燈。此為 C8 的 CI 固化位置，不依賴公開頁面、不在本地跑。
+`repro-build` 矩陣（ubuntu-24.04 rustup、ubuntu-22.04 rustup、macos-15 rustup、ubuntu-24.04 nix/fenix）各建一次 `dist`，上傳 `MERKLE_ROOT`；`repro-compare` 下載全部並要求逐位元相等，任一腿不一致即紅燈。此為 C8 的 CI 固化位置，不依賴公開頁面、不在本地跑。

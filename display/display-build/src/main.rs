@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use display_core::Pixmap;
 use fontdue::{Font, FontSettings, Metrics};
 use std::collections::{HashMap, HashSet};

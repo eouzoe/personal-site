@@ -45,10 +45,6 @@ jobs:
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
         with:
           extra-conf: experimental-features = nix-command flakes ca-derivations
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
-        with:
-          primary-key: nix-${{ hashFiles('npins/sources.json', 'pkgs.nix') }}
-          paths: /nix
       - run: |
           out1=$(nix-build --extra-experimental-features 'nix-command flakes ca-derivations' site-package.nix -o result-site)
           rm result-site
@@ -172,10 +168,6 @@ jobs:
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
         with:
           extra-conf: experimental-features = nix-command flakes ca-derivations
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
-        with:
-          primary-key: nix-${{ hashFiles('npins/sources.json', 'pkgs.nix') }}
-          paths: /nix
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
       - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install nightly-2026-12-21
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6

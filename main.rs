@@ -2539,7 +2539,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn expected_rejection_gate_bypasses_must_fail() {
         assert!(
             !valid_branch_name("temp/legacy-name"),

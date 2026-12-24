@@ -161,7 +161,7 @@ def main():
     ok &= run("asan build", ["rustc", "--edition=2021", "-C", "opt-level=2", "-Zsanitizer=address", "-o", "site_verify_asan", "main.rs"])
     ok &= run("asan site build+check", ["./site_verify_asan"])
     ok &= run("asan site check", ["./site_verify_asan", "check", "--unsigned-ok"])
-    nix_cmd = ["nix-build", "--extra-experimental-features", "nix-command ca-derivations"]
+    nix_cmd = ["nix-build", "--extra-experimental-features", "nix-command flakes ca-derivations"]
     if os.environ.get("VERIFY_NIX_STORE"):
         nix_cmd += ["--store", os.environ["VERIFY_NIX_STORE"]]
     nix_cmd += ["site-package.nix", "-o", "result-verify"]

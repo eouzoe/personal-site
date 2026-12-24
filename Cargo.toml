@@ -9,6 +9,7 @@ path = "main.rs"
 
 [lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(kani)'] }
+unsafe_code = "forbid"
 
 [profile.release]
 panic = "abort"

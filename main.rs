@@ -1,4 +1,5 @@
 #![cfg_attr(kani, feature(drop_guard, optimize_attribute))]
+#![forbid(unsafe_code)]
 
 use std::collections::HashSet;
 use std::env;

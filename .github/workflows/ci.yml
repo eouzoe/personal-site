@@ -246,8 +246,8 @@ jobs:
         run: cargo build --release --offline && ./target/release/site
       - if: matrix.label == 'ubuntu2404-nix'
         uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
-          with:
-            extra-conf: experimental-features = nix-command flakes ca-derivations
+        with:
+          extra-conf: experimental-features = nix-command flakes ca-derivations
       - if: matrix.label == 'ubuntu2404-nix'
         run: |
           nix-build --extra-experimental-features 'nix-command flakes ca-derivations' site-package.nix -o result-site

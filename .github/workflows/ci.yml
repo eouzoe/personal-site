@@ -20,7 +20,7 @@ jobs:
       - run: nix-shell dev-shell.nix --run 'cargo build --offline && ./target/debug/site prcheck main'
   fast:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
@@ -31,6 +31,8 @@ jobs:
           out2=$(nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site)
           test "$out1" = "$out2"
       - run: nix-instantiate --extra-experimental-features 'nix-command ca-derivations' -A vm vm-image.nix >/dev/null
+      - if: github.ref_name == 'canary' || github.ref_name == 'main'
+        run: nix-build --extra-experimental-features 'nix-command ca-derivations' -A vm vm-image.nix -o result-vm
       - run: if git ls-files | grep -E '__pycache__|\.pyc$|sub_test|site_verify_|^target/|^dist/'; then exit 1; fi
   native:
     runs-on: ubuntu-latest
@@ -67,6 +69,14 @@ jobs:
             echo "display=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: cargo-display-${{ hashFiles('display/Cargo.lock') }}
+          restore-keys: cargo-display-
+      - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
         run: cargo test --locked --manifest-path display/Cargo.toml -p display-core
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
         run: curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -o /tmp/wbg.tar.gz && sha256sum -c <<< '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  /tmp/wbg.tar.gz' && tar xzf /tmp/wbg.tar.gz -C /tmp && cp /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen ~/.cargo/bin/
@@ -93,6 +103,13 @@ jobs:
     continue-on-error: ${{ github.ref_name != 'canary' && github.ref_name != 'nightly' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+            ~/.kani
+          key: kani-0.68.0-${{ runner.os }}
       - run: cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
       - run: timeout 600 cargo kani --harness esc_char_table_safe
       - run: timeout 600 cargo kani --harness slug_policy
@@ -107,6 +124,8 @@ jobs:
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.2.4/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
       - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install nightly-2026-12-21
+      - run: rustup toolchain install nightly-2026-12-21
+      - run: curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -o /tmp/wbg.tar.gz && sha256sum -c <<< '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  /tmp/wbg.tar.gz' && tar xzf /tmp/wbg.tar.gz -C /tmp && cp /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen ~/.cargo/bin/
       - run: ./verify-all
       - run: ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s docs/2026-12-23-verify.md.sig < docs/2026-12-23-verify.md
       - run: |

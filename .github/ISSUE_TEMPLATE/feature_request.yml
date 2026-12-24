@@ -1,0 +1,36 @@
+name: Feature request
+description: New capability or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: The outcome in one sentence. Not the implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: gate
+    attributes:
+      label: Gate that will prove it
+      description: The exact test/check that must turn red without this change and green with it. If none exists, say what will be added first.
+    validations:
+      required: true
+  - type: textarea
+    id: deletion
+    attributes:
+      label: What can be deleted
+      description: Which existing mechanism becomes unnecessary if this lands. Answer "nothing" only with a reason.
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category (exactly one)
+      options:
+        - site
+        - formal
+        - display
+        - nix
+        - ci
+        - docs
+    validations:
+      required: true

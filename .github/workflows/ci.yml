@@ -45,14 +45,14 @@ jobs:
           primary-key: nix-${{ hashFiles('npins/sources.json', 'pkgs.nix') }}
           paths: /nix
       - run: |
-          out1=$(nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site)
+          out1=$(nix-build --extra-experimental-features 'nix-command flakes ca-derivations' site-package.nix -o result-site)
           rm result-site
           nix-store --delete "$out1"
-          out2=$(nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site)
+          out2=$(nix-build --extra-experimental-features 'nix-command flakes ca-derivations' site-package.nix -o result-site)
           test "$out1" = "$out2"
-      - run: nix-instantiate --extra-experimental-features 'nix-command ca-derivations' -A vm vm-image.nix >/dev/null
+      - run: nix-instantiate --extra-experimental-features 'nix-command flakes ca-derivations' -A vm vm-image.nix >/dev/null
       - if: github.ref_name == 'canary' || github.ref_name == 'main'
-        run: nix-build --extra-experimental-features 'nix-command ca-derivations' -A vm vm-image.nix -o result-vm
+        run: nix-build --extra-experimental-features 'nix-command flakes ca-derivations' -A vm vm-image.nix -o result-vm
       - run: if git ls-files | grep -E '__pycache__|\.pyc$|sub_test|site_verify_|^target/|^dist/'; then exit 1; fi
   native:
     runs-on: ubuntu-latest
@@ -80,7 +80,7 @@ jobs:
       - run: export PATH="$HOME/.elan/bin:$PATH" && lean --root=. -o formal/spec.olean formal/spec.lean && LEAN_PATH="$PWD" leanchecker formal.spec
       - run: python3 formal/gen_verify.py --check
       - run: rustup toolchain install nightly-2026-12-21
-      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && RUSTUP_TOOLCHAIN=nightly-2026-12-21 /tmp/verus/verus-x86-linux/verus formal/verify.rs
+      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup override set nightly-2026-12-21 && RUSTUP_TOOLCHAIN=nightly-2026-12-21 /tmp/verus/verus-x86-linux/verus formal/verify.rs
   display:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -146,7 +146,7 @@ jobs:
             ~/.cargo/bin/cargo-kani
             ~/.kani
           key: kani-0.68.0-${{ runner.os }}
-      - run: cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
+      - run: test -x ~/.cargo/bin/cargo-kani || cargo install --locked kani-verifier --version 0.68.0; cargo kani setup
       - run: timeout 600 cargo kani --harness esc_char_table_safe
       - run: timeout 600 cargo kani --harness slug_policy
   verifyall:
@@ -205,7 +205,7 @@ jobs:
             ~/.kani
           key: kani-0.68.0-${{ runner.os }}
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
-      - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
+      - run: rustup toolchain install nightly-2026-12-21 && (test -x ~/.cargo/bin/cargo-kani || cargo install --locked kani-verifier --version 0.68.0) && cargo kani setup
       - run: cargo build --offline && ./target/debug/site claims
   repro-build:
     if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
@@ -232,11 +232,11 @@ jobs:
       - if: matrix.label != 'ubuntu2404-nix'
         run: cargo build --release --offline && ./target/release/site
       - if: matrix.label == 'ubuntu2404-nix'
+        uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      - if: matrix.label == 'ubuntu2404-nix'
         run: |
-          sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
-          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
-          nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site
-          cp -rL result-site/. dist/
+          nix-build --extra-experimental-features 'nix-command flakes ca-derivations' site-package.nix -o result-site
+          rm -rf dist && cp -rL result-site/dist dist
       - run: mkdir -p repro-out && cp dist/MERKLE_ROOT repro-out/root.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

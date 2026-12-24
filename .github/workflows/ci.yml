@@ -207,3 +207,51 @@ jobs:
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
       - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
       - run: cargo build --offline && ./target/debug/site claims
+  repro-build:
+    if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: ubuntu2404-rustup
+          - os: ubuntu-22.04
+            label: ubuntu2204-rustup
+          - os: macos-14
+            label: macos14-rustup
+          - os: ubuntu-24.04
+            label: ubuntu2404-nix
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - if: matrix.label != 'ubuntu2404-nix'
+        run: rustup toolchain install nightly-2026-12-21 && rustup default nightly-2026-12-21
+      - run: cargo build --release --offline && ./target/release/site
+      - if: matrix.label == 'ubuntu2404-nix'
+        run: |
+          sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          nix-build --extra-experimental-features 'nix-command ca-derivations' site-package.nix -o result-site
+          cp -rL result-site/. dist/
+      - run: mkdir -p repro-out && cp dist/MERKLE_ROOT repro-out/root.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repro-${{ matrix.label }}
+          path: repro-out/root.txt
+  repro-compare:
+    needs: repro-build
+    if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: repro-*
+          merge-multiple: true
+      - run: |
+          first=$(cat */root.txt | head -1)
+          for f in */root.txt; do test "$(cat $f)" = "$first" || { echo "mismatch $f"; exit 1; }; done
+          echo "all repro roots equal: $first"

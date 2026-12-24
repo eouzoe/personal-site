@@ -14,3 +14,7 @@
 類別閘門：`prcheck` 輸出變更類別，formal 與 kani 只在 formal 類別或定版分支執行；display 由路徑 diff 把關。產品面改動（site/docs 類別）不跑 Lean/Kani/Verus 全套，只跑 native＋fast；正式驗證的變更（formal 類別）才付證明層成本。
 
 效率機制（皆已設定於 ci.yml）：Nix store 快取（cache-nix-action，key 為 npins＋pkgs.nix 雜湊）、cargo registry 快取（display job）、kani 二進位快取、wasm-bindgen 改用 Nix 套件（版本與 runtime 鎖定一致，不再現場編譯）。
+
+## 跨機器/跨系統重現（Tier 3，nightly/canary/main 閘門）
+
+`repro-build` 矩陣（ubuntu-24.04 rustup、ubuntu-22.04 rustup、macos-14 rustup、ubuntu-24.04 nix/fenix）各建一次 `dist`，上傳 `MERKLE_ROOT`；`repro-compare` 下載全部並要求逐位元相等，任一腿不一致即紅燈。此為 C8 的 CI 固化位置，不依賴公開頁面、不在本地跑。

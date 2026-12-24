@@ -36,7 +36,7 @@ update = "run ./verify-all with SIGNING_KEY, then commit the report and its sign
 [[item]]
 name = "cross-toolchain reproducibility"
 path = "docs/branches.md"
-update = "second toolchain (rustup vs fenix) build, compare dist tree hash; VM snapshot approach TBD, tracked in docs/branches.md"
+update = "CI repro-build/repro-compare matrix (ubuntu22/24 x rustup, macos14, ubuntu nix) compares MERKLE_ROOT; nightly/canary/main gate"
 
 [[item]]
 name = "release attestation (SBOM/SLSA)"

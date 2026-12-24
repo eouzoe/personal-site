@@ -1,0 +1,19 @@
+[package]
+name = "personal-site"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "site"
+path = "main.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(kani)'] }
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = "symbols"
+debug = 0
+opt-level = 2

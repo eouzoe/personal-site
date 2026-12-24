@@ -277,6 +277,6 @@ jobs:
           extra-conf: experimental-features = nix-command flakes ca-derivations
       - run: |
           cd formal/charon-spike
-          timeout 1200 nix --extra-experimental-features 'nix-command flakes' run github:AeneasVerif/charon -- cargo --preset=aeneas --dest-file model.llbc --lib --locked
+          timeout 1200 nix --extra-experimental-features 'nix-command flakes' run github:AeneasVerif/charon -- cargo --preset=aeneas --dest-file model.llbc -- --lib
           timeout 600 nix --extra-experimental-features 'nix-command flakes' run github:AeneasVerif/aeneas -- -backend lean -dest extracted model.llbc
           ls extracted

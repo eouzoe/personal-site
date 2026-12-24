@@ -530,3 +530,74 @@ info: 'resolvePath_sound' depends on axioms: [propext, Classical.choice, Quot.so
 -/
 #guard_msgs in
 #print axioms resolvePath_sound
+
+inductive Tok where
+  | openTag (tag : String) (attrs : List String)
+  | closeTag (tag : String)
+  | text
+  | comment
+deriving DecidableEq, Repr
+
+def allowedTags : List String :=
+  ["html","head","meta","title","link","body","main","header","footer","h1","h2","h3","p","ul","li","a","strong","code","pre","blockquote","span"]
+
+def allowedTag (t : String) : Bool := allowedTags.contains t
+
+def allowedAttrs : List String := ["href","integrity","rel","charset","name","content","lang"]
+
+def attrSafe (a : String) : Bool :=
+  allowedAttrs.contains a && !(a.startsWith "on")
+
+def tokenSafe : Tok → Prop
+  | .openTag t attrs => allowedTag t = true ∧ attrs.all attrSafe = true
+  | .closeTag t => allowedTag t = true
+  | .text => True
+  | .comment => False
+
+inductive WF : List Tok → List String → Prop where
+  | nil : WF [] []
+  | text {ts : List Tok} {stk : List String} : WF ts stk → WF (Tok.text :: ts) stk
+  | openTag {t : String} {attrs : List String} {ts : List Tok} {stk : List String} :
+      allowedTag t = true → attrs.all attrSafe = true → WF ts (t :: stk) →
+      WF (Tok.openTag t attrs :: ts) (t :: stk)
+  | closeTag {t : String} {ts : List Tok} {stk : List String} :
+      allowedTag t = true → WF ts stk → WF (Tok.closeTag t :: ts) stk
+
+theorem wf_tokenSafe {ts : List Tok} {stk : List String} (h : WF ts stk) :
+    ∀ t ∈ ts, tokenSafe t := by
+  induction h with
+  | nil => intro t ht; simp at ht
+  | text _ ih =>
+      intro t ht
+      rcases List.mem_cons.mp ht with rfl | ht'
+      · trivial
+      · exact ih t ht'
+  | openTag halowed hattrs _ ih =>
+      intro t ht
+      rcases List.mem_cons.mp ht with rfl | ht'
+      · exact ⟨halowed, hattrs⟩
+      · exact ih t ht'
+  | closeTag halowed _ ih =>
+      intro t ht
+      rcases List.mem_cons.mp ht with rfl | ht'
+      · exact halowed
+      · exact ih t ht'
+
+theorem wf_no_comment {ts : List Tok} {stk : List String} (h : WF ts stk) :
+    ∀ t ∈ ts, t ≠ Tok.comment := by
+  intro t ht hm
+  have hs := wf_tokenSafe h t ht
+  subst hm
+  exact hs
+
+/--
+info: 'wf_tokenSafe' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms wf_tokenSafe
+
+/--
+info: 'wf_no_comment' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms wf_no_comment

@@ -1917,6 +1917,7 @@ fn prcheck(base: &str) -> ! {
 }
 
 struct Claim {
+    expires: String,
     id: String,
     level: u32,
     kind: String,
@@ -1934,6 +1935,7 @@ fn parse_claims(text: &str) -> Vec<Claim> {
                 out.push(c);
             }
             cur = Some(Claim {
+                expires: String::new(),
                 id: String::new(),
                 level: 0,
                 kind: String::new(),
@@ -1958,6 +1960,7 @@ fn parse_claims(text: &str) -> Vec<Claim> {
             "kind" => c.kind = val,
             "cmd" => c.cmd = val,
             "residual" => c.residual = val,
+            "expires" => c.expires = val,
             _ => {}
         }
     }
@@ -1980,8 +1983,8 @@ fn claim_evidence_level(kind: &str, passed: bool) -> u32 {
 
 fn claims_table(claims: &[Claim], results: &[(bool, u32, String)]) -> String {
     let mut lines = vec![
-        "| id | level | kind | evidence | cmd | residual |".to_string(),
-        "|---|---|---|---|---|---|".to_string(),
+        "| id | level | kind | expires | evidence | cmd | residual |".to_string(),
+        "|---|---|---|---|---|---|---|".to_string(),
     ];
     for (c, (passed, ev, _hash)) in claims.iter().zip(results.iter()) {
         let ev_str = if *passed {
@@ -1990,8 +1993,8 @@ fn claims_table(claims: &[Claim], results: &[(bool, u32, String)]) -> String {
             "FAIL (0)".to_string()
         };
         lines.push(format!(
-            "| {} | {} | {} | {} | `{}` | {} |",
-            c.id, c.level, c.kind, ev_str, c.cmd, c.residual
+            "| {} | {} | {} | {} | {} | `{}` | {} |",
+            c.id, c.level, c.kind, c.expires, ev_str, c.cmd, c.residual
         ));
     }
     lines.join("\n")
@@ -2022,6 +2025,10 @@ fn run_claim_cmd(cmd: &str) -> (bool, String) {
     }
 }
 
+fn claim_expired(expires: &str, today: &str) -> bool {
+    !expires.is_empty() && valid_date(expires) && today > expires
+}
+
 fn claims_cmd(_args: &[String]) -> ! {
     let text =
         fs::read_to_string("claims.toml").unwrap_or_else(|e| fail(&format!("claims.toml: {e}")));
@@ -2032,9 +2039,22 @@ fn claims_cmd(_args: &[String]) -> ! {
     let mut results: Vec<(bool, u32, String)> = Vec::new();
     let mut all_ok = true;
     for c in &claims {
+        let expired = claim_expired(&c.expires, &today_yyyy_mm_dd());
         let (passed, hash) = run_claim_cmd(&c.cmd);
-        let ev = claim_evidence_level(&c.kind, passed);
-        let claim_ok = passed && c.level <= ev;
+        let ev = if expired {
+            0
+        } else {
+            claim_evidence_level(&c.kind, passed)
+        };
+        let claim_ok = passed && !expired && c.level <= ev;
+        if expired {
+            eprintln!(
+                "claim {} EXPIRED {} (today {})",
+                c.id,
+                c.expires,
+                today_yyyy_mm_dd()
+            );
+        }
         all_ok &= claim_ok;
         println!(
             "{} {} level={} evidence={}",
@@ -2268,6 +2288,145 @@ mod tests {
             !out.contains("粗體** 接續"),
             "space inserted after markup: {out}"
         );
+    }
+
+    #[test]
+    fn mutation_ledger_rejects_generated_cases() {
+        let existing: HashSet<String> = ["index.html", "a/sample.html", "style.0123456789ab.css"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let css = b"css".to_vec();
+        let mut killed = 0usize;
+        let mut total = 0usize;
+        let bad_tags = [
+            "script", "iframe", "object", "embed", "form", "input", "button", "style", "div",
+            "section", "img", "video", "svg", "math", "template", "slot",
+        ];
+        for t in bad_tags {
+            total += 1;
+            let h = format!("<{t}>x</{t}>");
+            if !scan_html(
+                "index.html",
+                &h,
+                &existing,
+                &Some("style.0123456789ab.css".into()),
+                Some(&css),
+            )
+            .is_empty()
+            {
+                killed += 1;
+            }
+        }
+        let handlers = [
+            "onclick",
+            "onerror",
+            "onload",
+            "onmouseover",
+            "onfocus",
+            "onblur",
+            "onsubmit",
+            "onchange",
+        ];
+        for hname in handlers {
+            total += 1;
+            let h = format!("<p {hname}=\"x\">y</p>");
+            if !scan_html(
+                "index.html",
+                &h,
+                &existing,
+                &Some("style.0123456789ab.css".into()),
+                Some(&css),
+            )
+            .is_empty()
+            {
+                killed += 1;
+            }
+        }
+        let bad_attrs = [
+            "id",
+            "style",
+            "title",
+            "data-x",
+            "src",
+            "action",
+            "formaction",
+            "xlink:href",
+            "xmlns",
+        ];
+        for a in bad_attrs {
+            total += 1;
+            let h = format!("<p {a}=\"x\">y</p>");
+            if !scan_html(
+                "index.html",
+                &h,
+                &existing,
+                &Some("style.0123456789ab.css".into()),
+                Some(&css),
+            )
+            .is_empty()
+            {
+                killed += 1;
+            }
+        }
+        let bad_hrefs = [
+            "javascript:alert(1)",
+            "//evil.example/x",
+            "https://",
+            "http://x",
+            "data:text/html,x",
+            "vbscript:x",
+            "../outside.html",
+            "/absolute.html",
+            "a/../../x.html",
+            "style.0123456789ab.css",
+        ];
+        for href in bad_hrefs {
+            total += 1;
+            let h = format!("<p><a href=\"{href}\">x</a></p>");
+            if !scan_html(
+                "a/sample.html",
+                &h,
+                &existing,
+                &Some("style.0123456789ab.css".into()),
+                Some(&css),
+            )
+            .is_empty()
+            {
+                killed += 1;
+            }
+        }
+        let structures = [
+            "<p>x",
+            "</p>",
+            "<p><strong>x</p>",
+            "<!--x--><p>x</p>",
+            "<p>x</p><!--",
+            "<!DOCTYPE html><p>x</p><!--c-->",
+            "<p>x</span>",
+            "<html><body>x</html>",
+            "<p>x</p></p>",
+            "<p>x</p><script>y</script>",
+        ];
+        for h in structures {
+            total += 1;
+            if !scan_html(
+                "index.html",
+                h,
+                &existing,
+                &Some("style.0123456789ab.css".into()),
+                Some(&css),
+            )
+            .is_empty()
+            {
+                killed += 1;
+            }
+        }
+        assert!(total >= 50, "mutation ledger too small: {total}");
+        assert_eq!(killed, total, "mutation score {killed}/{total}");
+        assert!(claim_expired("2026-01-01", "2026-12-24"));
+        assert!(!claim_expired("2027-03-01", "2026-12-24"));
+        assert!(!claim_expired("", "2026-12-24"));
     }
 
     #[test]

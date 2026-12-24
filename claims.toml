@@ -3,6 +3,7 @@ id = "esc-table"
 level = 2
 kind = "tested"
 cmd = "cargo test --offline esc_neutralizes"
+expires = "2027-12-31"
 residual = "Table-level; full output covered by esc-model differential"
 
 [[claim]]
@@ -10,6 +11,7 @@ id = "esc-model"
 level = 3
 kind = "proof"
 cmd = "~/.elan/bin/lean formal/spec.lean"
+expires = "2027-12-31"
 residual = "Lean proves the model; shipped esc bound by differential vectors"
 
 [[claim]]
@@ -17,6 +19,7 @@ id = "url-policy"
 level = 2
 kind = "tested"
 cmd = "cargo test --offline url_policy"
+expires = "2027-12-31"
 residual = "Https host shape only; no TLS or reachability check"
 
 [[claim]]
@@ -24,6 +27,7 @@ id = "differential-vectors"
 level = 2
 kind = "tested"
 cmd = "cargo test --offline differential_against_lean_spec"
+expires = "2027-12-31"
 residual = "Finite case universe; resolve_path covered exhaustively to length 5"
 
 [[claim]]
@@ -31,6 +35,7 @@ id = "resolve-containment"
 level = 3
 kind = "proof"
 cmd = "~/.elan/bin/lean formal/spec.lean"
+expires = "2027-12-31"
 residual = "Proved for the Lean model; Rust bound by exhaustive differential"
 
 [[claim]]
@@ -38,6 +43,7 @@ id = "slug-policy"
 level = 2
 kind = "tested"
 cmd = "cargo kani --harness slug_policy"
+expires = "2027-12-31"
 residual = "Bounded to 12-byte inputs, unwinding 18"
 
 [[claim]]
@@ -45,6 +51,7 @@ id = "rle-bounded"
 level = 2
 kind = "tested"
 cmd = "cargo kani --manifest-path display/Cargo.toml -p display-core --harness rle_decode_bounded"
+expires = "2027-12-31"
 residual = "Bounded to 12-byte sources; larger inputs covered by random property tests"
 
 [[claim]]
@@ -52,13 +59,15 @@ id = "html-scanner"
 level = 2
 kind = "tested"
 cmd = "cargo test --offline scanner_table"
-residual = "Table cases plus e2e tamper matrix; no Lean WellFormed proof yet"
+expires = "2027-12-31"
+residual = "Lean WellFormed model proves accepted tokens safe; Rust scanner bound by table plus mutation ledger"
 
 [[claim]]
 id = "md-invariants"
 level = 2
 kind = "tested"
 cmd = "cargo test --offline md_fuzz_invariants"
+expires = "2027-12-31"
 residual = "Seeded invariants only; no coverage-guided fuzzing"
 
 [[claim]]
@@ -66,4 +75,5 @@ id = "dist-integrity"
 level = 1
 kind = "checked"
 cmd = "cargo test --offline check_e2e_tamper_matrix"
+expires = "2027-12-31"
 residual = "Signature check exercised in sign_replaces_stale_sig_and_verifies"

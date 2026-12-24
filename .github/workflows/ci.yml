@@ -230,8 +230,8 @@ jobs:
             label: ubuntu2404-rustup
           - os: ubuntu-22.04
             label: ubuntu2204-rustup
-          - os: macos-14
-            label: macos14-rustup
+          - os: macos-15
+            label: macos15-rustup
           - os: ubuntu-24.04
             label: ubuntu2404-nix
     runs-on: ${{ matrix.os }}

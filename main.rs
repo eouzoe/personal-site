@@ -2835,7 +2835,6 @@ mod tests {
             "verifyall:",
             "repro-build:",
             "repro-compare:",
-            "charon-spike:",
         ] {
             assert!(y.contains(job), "ci.yml missing job {job}");
         }

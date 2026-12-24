@@ -42,3 +42,8 @@ update = "CI repro-build/repro-compare matrix (ubuntu22/24 x rustup, macos14, ub
 name = "release attestation (SBOM/SLSA)"
 path = ".github/workflows/release.yml"
 update = "on tagged releases only; attestation verify command documented in README after first tagged release"
+
+[[item]]
+name = "charon/aeneas spike (nightly CI only)"
+path = "formal/charon-spike"
+update = "CI charon-spike job (nightly, continue-on-error, 30m box) extracts esc_char via nix flake; promote only if it stays green"

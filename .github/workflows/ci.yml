@@ -229,7 +229,8 @@ jobs:
           persist-credentials: false
       - if: matrix.label != 'ubuntu2404-nix'
         run: rustup toolchain install nightly-2026-12-21 && rustup default nightly-2026-12-21
-      - run: cargo build --release --offline && ./target/release/site
+      - if: matrix.label != 'ubuntu2404-nix'
+        run: cargo build --release --offline && ./target/release/site
       - if: matrix.label == 'ubuntu2404-nix'
         run: |
           sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon

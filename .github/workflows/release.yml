@@ -4,6 +4,8 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
+  id-token: write
+  attestations: write
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -17,6 +19,9 @@ jobs:
           path: .
           format: spdx-json
           output-file: sbom.spdx.json
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
+        with:
+          subject-path: "sbom.spdx.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sbom

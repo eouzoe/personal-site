@@ -2614,6 +2614,8 @@ mod tests {
             "display:",
             "kani:",
             "verifyall:",
+            "repro-build:",
+            "repro-compare:",
         ] {
             assert!(y.contains(job), "ci.yml missing job {job}");
         }

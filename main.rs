@@ -2588,6 +2588,63 @@ mod tests {
         );
     }
 
+    #[cfg(not(miri))]
+    #[test]
+    fn repo_contents_match_policy() {
+        let policy = fs::read_to_string("repo-files.toml").expect("repo-files.toml");
+        let quoted = |key: &str| -> Vec<String> {
+            let line = policy.lines().find(|l| l.starts_with(key)).unwrap_or("");
+            let mut out = Vec::new();
+            let mut rest = line;
+            while let Some(a) = rest.find('"') {
+                let after = &rest[a + 1..];
+                match after.find('"') {
+                    Some(b) => {
+                        out.push(after[..b].to_string());
+                        rest = &after[b + 1..];
+                    }
+                    None => break,
+                }
+            }
+            out
+        };
+        let prefixes = quoted("allow_prefixes");
+        let files = quoted("allow_files");
+        let deny = quoted("deny");
+        assert!(
+            !prefixes.is_empty() && !files.is_empty(),
+            "policy must list allowances"
+        );
+        let out = Command::new("git")
+            .args(["ls-files"])
+            .output()
+            .expect("git ls-files");
+        assert!(out.status.success(), "git ls-files failed");
+        let tracked: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.to_string())
+            .collect();
+        assert!(!tracked.is_empty(), "no tracked files listed");
+        for f in &tracked {
+            assert!(
+                !deny.contains(f),
+                "expected rejection: deny-listed file tracked: {f}"
+            );
+            let allowed =
+                files.contains(f) || prefixes.iter().any(|pre| f.starts_with(pre.as_str()));
+            assert!(allowed, "expected rejection: undeclared tracked file: {f}");
+        }
+        for pre in &prefixes {
+            assert!(
+                tracked.iter().any(|f| f.starts_with(pre.as_str())),
+                "stale policy prefix with no tracked files: {pre}"
+            );
+        }
+        for d in &deny {
+            assert!(!tracked.contains(d), "denied file tracked: {d}");
+        }
+    }
+
     #[test]
     fn scanner_table() {
         let existing: HashSet<String> = [

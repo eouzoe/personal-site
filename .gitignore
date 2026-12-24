@@ -21,3 +21,6 @@ __pycache__/
 /site_verify_c
 /site_verify_asan
 /result-verify
+!/display/out/verify-pkg/
+!/display/out/verify-pkg/verify_wasm.js
+!/display/out/verify-pkg/verify_wasm_bg.wasm

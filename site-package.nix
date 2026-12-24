@@ -12,6 +12,7 @@ pkgs.stdenv.mkDerivation {
         (f: builtins.elem f.name [ "main.rs" "security.txt" ])
         ./.)
       ./content
+      (pkgs.lib.fileset.fileFilter (f: builtins.elem f.name [ "verify_wasm.js" "verify_wasm_bg.wasm" ]) ./display/out/verify-pkg)
       (pkgs.lib.fileset.fileFilter (f: f.name == "esc_char.rs") ./formal)
     ];
   };

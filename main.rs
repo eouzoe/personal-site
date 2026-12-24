@@ -11,7 +11,7 @@ const MAX_INPUT: usize = 256 * 1024;
 const MAX_LINES: usize = 10_000;
 const CSS: &str = "body{background:#e8e3d3;color:#14201c;font-family:Georgia,'Times New Roman',serif;margin:0}main{max-width:600px;margin:0 auto;padding:24px 16px 48px}h1{font-size:22px;letter-spacing:.04em;margin:0 0 8px}h2{font-size:17px;margin:28px 0 8px;color:#234034}h3{font-size:15px;margin:20px 0 6px}p,li{font-size:15px;line-height:1.7}a{color:#1d4e5e}a:visited{color:#5b3a6e}code,pre{font-family:'Courier New',monospace}pre{background:#14201c;color:#e8e3d3;padding:12px;overflow-x:auto;font-size:13px}blockquote{border-left:3px solid #6b5a2e;margin:16px 0;padding:4px 12px;color:#234034}.stamp{display:inline-block;border:1px solid #6b5a2e;color:#6b5a2e;padding:1px 6px;font-size:11px;letter-spacing:.15em}.meta{font-family:'Courier New',monospace;font-size:12px;color:#4a5a52}footer{border-top:3px double #6b5a2e;margin-top:40px;padding-top:12px;font-size:12px}@media print{body{background:#fff}main{max-width:none}}";
 
-const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
+const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/verify.html\n  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
 const MAX_ARTICLES: usize = 1000;
 
 const K: [u32; 64] = [
@@ -701,6 +701,59 @@ fn leaf_hash(rel: &str, data: &[u8]) -> [u8; 32] {
     }
 }
 
+const VERIFY_TEMPLATE: &str = r#"<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="merkle-proof" content="__PROOF__">
+<title>本頁驗證</title>
+</head>
+<body>
+<main>
+<h1>本頁驗證</h1>
+<p>此頁是全站唯一含 WASM 的頁面。其餘頁面零 JS。</p>
+<p id="r">驗證中…</p>
+<script type="module">
+import init, { verify_page, verify_root } from "./verify-pkg/verify_wasm.js";
+const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+const unb64 = (t) => Uint8Array.from(atob(t.replace(/\\s/g, "")), (c) => c.charCodeAt(0));
+const out = document.getElementById("r");
+try {
+  await init({ module_or_path: "./verify-pkg/verify_wasm_bg.wasm" });
+  const html = await (await fetch(location.pathname)).text();
+  const proof = html.match(/name="merkle-proof" content="([^"]*)"/)[1];
+  const rootText = await (await fetch("MERKLE_ROOT")).text(); const root = rootText.trim();
+  const sigText = await (await fetch("MERKLE_ROOT.sig")).text();
+  const sigBlob = unb64(sigText.split("\n").filter((x) => x && !x.startsWith("-----")).join(""));
+  const signers = (await (await fetch("allowed-signers")).text()).trim().split(/\s+/);
+  const pkBlob = unb64(signers[3]);
+  const enc = new TextEncoder();
+  const wi = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
+  const ws = (b) => { const o = new Uint8Array(4 + b.length); o.set(wi(b.length)); o.set(b, 4); return o; };
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", enc.encode(rootText)));
+  const parts = [enc.encode("SSHSIG"), ws(enc.encode("site")), ws(new Uint8Array(0)), ws(enc.encode("sha512")), ws(digest)];
+  const blob = parts.reduce((a, b) => a + b.length, 0);
+  const signed = new Uint8Array(blob); let off = 0;
+  for (const part of parts) { signed.set(part, off); off += part.length; }
+  const okRoot = verify_root(hex(pkBlob.slice(-32)), hex(signed), hex(sigBlob.slice(-64)));
+  const okPage = verify_page(html, proof, root);
+  out.textContent = okRoot && okPage
+    ? "本頁已被簽章根涵蓋，且由你的瀏覽器本地驗證（Ed25519 簽章與 Merkle proof 皆通過）。"
+    : "驗證失敗：根簽章=" + okRoot + " 本頁 proof=" + okPage;
+} catch (e) {
+  out.textContent = "驗證錯誤：" + (e && e.stack ? e.stack : e);
+}
+</script>
+</main>
+</body>
+</html>
+"#;
+
+fn verify_page_html(proof: &str) -> String {
+    VERIFY_TEMPLATE.replace("__PROOF__", proof)
+}
+
 fn page(
     title: &str,
     body: &str,
@@ -836,6 +889,41 @@ fn build(root: &Path) {
         page("個人檔案室", &index_body, "index", "", &css_name, &sri, "").as_bytes(),
     );
     w(&dist.join(&css_name), CSS.as_bytes());
+    w(&dist.join("verify.html"), verify_page_html("").as_bytes());
+    let signers_src = {
+        let primary = root.join("allowed-signers");
+        if regular_file(&primary) {
+            primary
+        } else {
+            env::current_dir()
+                .unwrap_or_else(|_| root.to_path_buf())
+                .join("allowed-signers")
+        }
+    };
+    fs::copy(&signers_src, dist.join("allowed-signers"))
+        .unwrap_or_else(|e| fail(&format!("allowed-signers copy: {e}")));
+    let vpkg_src = {
+        let primary = root.join("display/out/verify-pkg");
+        if primary.is_dir() {
+            primary
+        } else {
+            env::current_dir()
+                .unwrap_or_else(|_| root.to_path_buf())
+                .join("display/out/verify-pkg")
+        }
+    };
+    let vpkg_dst = dist.join("verify-pkg");
+    mkd(&vpkg_dst);
+    for name in ["verify_wasm.js", "verify_wasm_bg.wasm"] {
+        let src = vpkg_src.join(name);
+        if !regular_file(&src) {
+            fail(&format!(
+                "{} missing; run python3 display/build_verify.py first",
+                src.display()
+            ));
+        }
+        fs::copy(&src, vpkg_dst.join(name)).unwrap_or_else(|e| fail(&format!("copy {name}: {e}")));
+    }
     let wk = dist.join(".well-known");
     mkd(&wk);
     let sec = root.join("security.txt");
@@ -867,6 +955,10 @@ fn build(root: &Path) {
     );
     let mut required_files: Vec<String> = vec![
         "MERKLE_ROOT".into(),
+        "verify.html".into(),
+        "allowed-signers".into(),
+        "verify-pkg/verify_wasm.js".into(),
+        "verify-pkg/verify_wasm_bg.wasm".into(),
         "index.html".into(),
         "_headers".into(),
         ".well-known/security.txt".into(),
@@ -934,6 +1026,14 @@ fn build(root: &Path) {
             &proof,
         );
         w(&dist.join("index.html"), html.as_bytes());
+    }
+    {
+        let idx = leaf_rels.iter().position(|r| r == "verify.html").unwrap();
+        let proof = merkle_proof(&levels, idx);
+        w(
+            &dist.join("verify.html"),
+            verify_page_html(&proof).as_bytes(),
+        );
     }
     let mut files = Vec::new();
     walk(&dist, &mut files);
@@ -1309,6 +1409,9 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             }
         };
 
+        if rel == "verify.html" {
+            continue;
+        }
         let css_bytes = early_css.as_ref().and_then(|n| fs::read(dist.join(n)).ok());
         errs.extend(scan_html(
             &rel,
@@ -1416,6 +1519,10 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             || rel == "MERKLE_ROOT"
             || rel == "MERKLE_ROOT.sig"
             || rel == ".well-known/security.txt"
+            || rel == "verify.html"
+            || rel == "allowed-signers"
+            || rel == "verify-pkg/verify_wasm.js"
+            || rel == "verify-pkg/verify_wasm_bg.wasm"
             || article_ok
             || css_ok;
         if !allowed {

@@ -2835,6 +2835,7 @@ mod tests {
             "verifyall:",
             "repro-build:",
             "repro-compare:",
+            "workflow-lint:",
         ] {
             assert!(y.contains(job), "ci.yml missing job {job}");
         }

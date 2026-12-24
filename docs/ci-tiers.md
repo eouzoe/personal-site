@@ -5,7 +5,7 @@
 | Tier | 觸發 | Jobs | 目的 |
 |---|---|---|---|
 | 0 本機 | 每次變更 | `prcheck`、受影響類別的測試 | 開發者先自證，秒級到分鐘級 |
-| 1 temp | push `temp` | prcheck、fast（Nix 建置＋刪產出重建比對＋追蹤檔檢查）、native（test/clippy/fmt/miri/ASan）、formal（Lean＋leanchecker＋Verus，僅 formal 類別或定版分支）、display（僅 display 類別或 main，經 nix dev-shell） | 快閘：抓廉價錯誤，目標十分鐘內 |
+| 1 temp | push `pr/<slug>` | prcheck、fast（Nix 建置＋刪產出重建比對＋追蹤檔檢查）、native（test/clippy/fmt/miri/ASan）、formal（Lean＋leanchecker＋Verus，僅 formal 類別或定版分支）、display（僅 display 類別或 main，經 nix dev-shell） | 快閘：抓廉價錯誤，目標十分鐘內 |
 | 2 dev | 合併到 `dev` 前 | Tier 1 ＋ verifyall（全鏈＋快照簽章＋tree 規則＋瀏覽器 Tier 2 量測＋vnu validity） | 整合證據合流 |
 | 3 nightly | `nightly` 定版 | Tier 2 ＋ kani（blocking）＋ claims（逐條重跑綁定指令核對等級與 README 表格） | 重型證明層，只在定版點付全價 |
 | 4 canary | `canary` | Tier 3 ＋ VM 完整建置（fast job 的 canary/main 步驟） | 部署目標本體建置證明 |

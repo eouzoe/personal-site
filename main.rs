@@ -1652,10 +1652,23 @@ fn prcheck(base: &str) -> ! {
         }
     }
     if errs.is_empty() {
+        let breaking = git_out(&["log", "--format=%s", &format!("{base}..HEAD")])
+            .map(|ts| {
+                ts.lines().any(|t| {
+                    t.split(':')
+                        .next()
+                        .map(|h| h.ends_with('!'))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+        let counted_refs: Vec<&str> = counted.iter().map(|s| **s).collect();
+        let lane = pr_lane(cats.first().unwrap_or(&"none"), &counted_refs, breaking);
         println!(
-            "prcheck OK: {} file(s), category {:?}",
+            "prcheck OK: {} file(s), category {:?}, lane={}",
             counted.len(),
-            cats.first().unwrap_or(&"none")
+            cats.first().unwrap_or(&"none"),
+            lane
         );
         if env::args().any(|a| a == "--emit-category") {
             println!("{}", cats.first().unwrap_or(&"none"));
@@ -1802,12 +1815,77 @@ fn claims_cmd(_args: &[String]) -> ! {
     exit(if all_ok { 0 } else { 1 });
 }
 
+fn pr_lane(category: &str, files: &[&str], breaking: bool) -> &'static str {
+    if breaking {
+        return "breaking";
+    }
+    if category == "docs"
+        || (category == "site"
+            && !files.is_empty()
+            && files.iter().all(|f| f.starts_with("content/")))
+    {
+        return "content";
+    }
+    "feature"
+}
+
+fn upkeep_cmd() -> ! {
+    let text = fs::read_to_string("maintenance.toml")
+        .unwrap_or_else(|e| fail(&format!("maintenance.toml: {e}")));
+    let mut items: Vec<(String, String, String)> = Vec::new();
+    let mut cur: Option<(String, String, String)> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if t == "[[item]]" {
+            if let Some(it) = cur.take() {
+                items.push(it);
+            }
+            cur = Some((String::new(), String::new(), String::new()));
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else {
+            continue;
+        };
+        let Some(c) = cur.as_mut() else { continue };
+        let val = v
+            .trim()
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(v.trim())
+            .to_string();
+        match k.trim() {
+            "name" => c.0 = val,
+            "path" => c.1 = val,
+            "update" => c.2 = val,
+            _ => {}
+        }
+    }
+    if let Some(it) = cur.take() {
+        items.push(it);
+    }
+    let mut ok = true;
+    for (name, path, update) in &items {
+        let exists = Path::new(path).exists();
+        ok &= exists;
+        println!(
+            "{} {} path={} update: {}",
+            if exists { "OK" } else { "MISSING" },
+            name,
+            path,
+            update
+        );
+    }
+    println!("upkeep: {} item(s)", items.len());
+    exit(if ok && !items.is_empty() { 0 } else { 1 });
+}
+
 fn main() {
     let root = env::current_dir().unwrap();
     match env::args().nth(1).as_deref() {
         Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
         Some("claims") => claims_cmd(&env::args().skip(2).collect::<Vec<_>>()),
         Some("changelog") => changelog_cmd(),
+        Some("upkeep") => upkeep_cmd(),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),
         None => build(&root),
@@ -2191,6 +2269,14 @@ mod tests {
         assert_eq!(changelog_group("fix!: correct href"), Some("Changed"));
         assert_eq!(changelog_group("docs: update tiers"), Some("Docs"));
         assert_eq!(changelog_group("random title"), None);
+        assert_eq!(pr_lane("docs", &["docs/x.md"], false), "content");
+        assert_eq!(pr_lane("site", &["content/a.md"], false), "content");
+        assert_eq!(
+            pr_lane("site", &["content/a.md", "main.rs"], false),
+            "feature"
+        );
+        assert_eq!(pr_lane("docs", &["docs/x.md"], true), "breaking");
+        assert_eq!(pr_lane("formal", &["formal/spec.lean"], false), "feature");
     }
 
     #[test]

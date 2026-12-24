@@ -67,10 +67,3 @@ level = 1
 kind = "checked"
 cmd = "cargo test --offline check_e2e_tamper_matrix"
 residual = "Signature check exercised in sign_replaces_stale_sig_and_verifies"
-
-[[claim]]
-id = "reproducible-build"
-level = 1
-kind = "checked"
-cmd = "nix-build --store /tmp/site-claims-store --extra-experimental-features nix-command ca-derivations site-package.nix -o result-claims"
-residual = "Delete-and-rebuild equality is exercised in CI fast job, not here"

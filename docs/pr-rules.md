@@ -26,13 +26,13 @@
 
 ## 流程
 
-本機（`prcheck`＋相關測試）→ 推送 `temp` → CI（prcheck → fast/native/formal/display/kani → verifyall）→ 合併 `dev` → nightly 定版 → canary 全量 → `main` 人工審核（changelog、tag、破壞性變更）。
+本機（`prcheck`＋相關測試）→ 推送 `pr/<slug>` → CI（prcheck → fast/native/formal/display/kani → verifyall）→ 合併 `dev` → nightly 定版 → canary 全量 → `main` 人工審核（changelog、tag、破壞性變更）。
 
 CI 的 `verifyall` job 與本機跑的是同一支 `./verify-all`，本機先跑過的項目在 CI 重跑只是確認環境一致，不重複設計。
 
 ## 單寫入模型（刻意不做的事）
 
-本倉庫是單一寫入者（agent），沒有多人併發寫入、沒有外部 PR。因此刻意不做：併發模型檢查（loom 等，程式本身單執行緒，只有子程序呼叫）、分支保護與 CODEOWNERS 機制、PR 討論流程。閘門仍以分支名編碼等級（temp 快試 → dev 整合 → nightly 慢閘門 → canary 全量），但不為「多人協作」付任何成本。
+本倉庫是單一寫入者（agent），沒有多人併發寫入、沒有外部 PR。因此刻意不做：併發模型檢查（loom 等，程式本身單執行緒，只有子程序呼叫）、分支保護與 CODEOWNERS 機制、PR 討論流程。閘門仍以分支名編碼等級（pr 快試 → dev 整合 → nightly 慢閘門 → canary 全量），但不為「多人協作」付任何成本。
 
 ## 任務執行協議
 

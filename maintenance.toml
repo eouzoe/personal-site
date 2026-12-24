@@ -1,0 +1,34 @@
+[[item]]
+name = "nix toolchains (fenix pinned)"
+path = "npins/sources.json"
+update = "npins update fenix && nix build --extra-experimental-features 'nix-command ca-derivations' site-package.nix"
+
+[[item]]
+name = "rust edition and targets"
+path = "rust-toolchain.toml"
+update = "verify a dated nightly exists upstream, bump channel date, then run cargo test"
+
+[[item]]
+name = "github actions pins"
+path = ".github/workflows/ci.yml"
+update = "dependabot opens weekly PRs for SHA pins; review and merge"
+
+[[item]]
+name = "js tooling (alchemy, playwright)"
+path = "bun.lock"
+update = "bun update && bun install --frozen-lockfile in CI verifyall job"
+
+[[item]]
+name = "lean toolchain"
+path = "formal/lean-toolchain"
+update = "bump lean version, then lean formal/spec.lean and regenerate vectors"
+
+[[item]]
+name = "claims definitions"
+path = "claims.toml"
+update = "edit claims.toml; CI nightly claims job re-runs every bound command (local run optional)"
+
+[[item]]
+name = "verify snapshot"
+path = "docs/2026-12-23-verify.md"
+update = "run ./verify-all with SIGNING_KEY, then commit the report and its signature as a standalone docs commit"

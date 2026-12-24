@@ -1497,8 +1497,8 @@ fn valid_branch_name(branch: &str) -> bool {
         return true;
     }
     let Some(slug) = branch
-        .strip_prefix("temp/")
-        .or_else(|| branch.strip_prefix("exp/"))
+        .strip_prefix("pr/")
+        .or_else(|| branch.strip_prefix("spike/"))
     else {
         return false;
     };
@@ -1566,7 +1566,15 @@ fn changelog_cmd() -> ! {
     exit(0);
 }
 
+fn is_version_line(path: &str, line: &str) -> bool {
+    (path == "Cargo.toml" && line.contains("version ="))
+        || (path == "package.json" && line.contains("\"version\":"))
+}
+
 fn prcheck(base: &str) -> ! {
+    let branch_str = git_out(&["branch", "--show-current"])
+        .map(|b| b.trim().to_string())
+        .unwrap_or_default();
     let mut errs: Vec<String> = Vec::new();
     let names = git_out(&["diff", "--name-only", base]).unwrap_or_else(|| {
         fail(&format!(
@@ -1620,14 +1628,21 @@ fn prcheck(base: &str) -> ! {
                 if !added.is_empty() && added_line_is_comment(cur, added) {
                     errs.push(format!("comment added in {cur}: {}", added.trim()));
                 }
+                if is_version_line(cur, added)
+                    && !branch_str.is_empty()
+                    && !matches!(branch_str.as_str(), "canary" | "main")
+                {
+                    errs.push(format!(
+                        "version bump only allowed on canary/main (current: {branch_str})"
+                    ));
+                }
             }
         }
     }
-    if let Some(branch) = git_out(&["branch", "--show-current"]) {
-        let branch = branch.trim();
-        if !branch.is_empty() && !valid_branch_name(branch) {
-            errs.push(format!("bad branch name: {branch} (expected main|dev|nightly|canary|temp/<slug>|exp/<slug>)"));
-        }
+    if !branch_str.is_empty() && !valid_branch_name(&branch_str) {
+        errs.push(format!(
+            "bad branch name: {branch_str} (expected main|dev|nightly|canary|pr/<slug>|spike/<slug>)"
+        ));
     }
     if let Some(titles) = git_out(&["log", "--format=%s", &format!("{base}..HEAD")]) {
         for t in titles.lines().filter(|l| !l.is_empty()) {
@@ -2130,7 +2145,7 @@ mod tests {
         ] {
             assert!(y.contains(job), "ci.yml missing job {job}");
         }
-        for branch in ["temp", "dev", "nightly", "canary", "main"] {
+        for branch in ["pr/**", "dev", "nightly", "canary", "main"] {
             assert!(y.contains(branch), "ci.yml triggers missing {branch}");
         }
         assert!(y.contains("continue-on-error:"), "kani gating changed");
@@ -2163,11 +2178,14 @@ mod tests {
     fn branch_and_changelog_rules() {
         assert!(valid_branch_name("main"));
         assert!(valid_branch_name("canary"));
-        assert!(valid_branch_name("temp/add-scanner-tests"));
-        assert!(valid_branch_name("exp/charon-spike"));
-        assert!(!valid_branch_name("temp/"));
-        assert!(!valid_branch_name("temp/-bad"));
-        assert!(!valid_branch_name("temp/bad_slug"));
+        assert!(valid_branch_name("pr/add-scanner-tests"));
+        assert!(valid_branch_name("spike/charon-spike"));
+        assert!(!valid_branch_name("pr/"));
+        assert!(!valid_branch_name("pr/-bad"));
+        assert!(!valid_branch_name("pr/bad_slug"));
+        assert!(!valid_branch_name("temp/old-name"));
+        assert!(is_version_line("Cargo.toml", "version = \"0.2.0\""));
+        assert!(!is_version_line("main.rs", "version = \"0.2.0\""));
         assert!(!valid_branch_name("feature-xyz"));
         assert_eq!(changelog_group("feat(site): add x"), Some("Added"));
         assert_eq!(changelog_group("fix!: correct href"), Some("Changed"));

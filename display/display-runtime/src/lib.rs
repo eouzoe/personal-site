@@ -80,10 +80,6 @@ impl Runtime {
         (rows * self.vw) as u32
     }
 
-    pub fn expand_viewport(&mut self, scroll_y: i32) -> u32 {
-        self.expand_rows(scroll_y, 0, self.vh)
-    }
-
     pub fn rotate_palette(&mut self) {
         display_core::rotate_palette(&mut self.palette, 8, 8);
     }

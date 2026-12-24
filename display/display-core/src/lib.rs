@@ -38,46 +38,6 @@ impl<'a> Pixmap<'a> {
         ))
     }
 
-    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u8) {
-        match self.clip(x, y, w, h) {
-            None => {}
-            Some((cx, cy, cw, ch)) => {
-                for row in 0..ch {
-                    let start = (cy + row) * self.stride + cx;
-                    self.data[start..start + cw].fill(color);
-                }
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn blit(
-        &mut self,
-        src: &[u8],
-        sw: usize,
-        sx: i32,
-        sy: i32,
-        dx: i32,
-        dy: i32,
-        w: i32,
-        h: i32,
-    ) {
-        let (cx, cy, cw, ch) = match self.clip(dx, dy, w, h) {
-            None => return,
-            Some(v) => v,
-        };
-        for row in 0..ch {
-            let srow = (sy as usize + (cy - dy.max(0) as usize) + row) * sw
-                + (sx as usize + (cx - dx.max(0) as usize));
-            let drow = (cy + row) * self.stride + cx;
-            let n = cw.min(sw - (srow % sw)).min(src.len().saturating_sub(srow));
-            if n == 0 {
-                continue;
-            }
-            self.data[drow..drow + n].copy_from_slice(&src[srow..srow + n]);
-        }
-    }
-
     pub fn blit_masked(
         &mut self,
         mask: &[u8],
@@ -193,45 +153,6 @@ mod tests {
     use alloc::{vec, vec::Vec};
 
     use super::*;
-
-    fn reference_fill(w: usize, h: usize, x: i32, y: i32, fw: i32, fh: i32, c: u8) -> Vec<u8> {
-        let mut out = vec![0u8; w * h];
-        for row in 0..h as i32 {
-            for col in 0..w as i32 {
-                if col >= x && col < x + fw && row >= y && row < y + fh {
-                    out[row as usize * w + col as usize] = c;
-                }
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn fill_matches_reference() {
-        let mut buf = vec![0u8; 8 * 4];
-        let mut px = Pixmap::new(8, 4, &mut buf);
-        px.fill_rect(2, 1, 4, 2, 7);
-        assert_eq!(px.data, reference_fill(8, 4, 2, 1, 4, 2, 7).as_slice());
-    }
-
-    #[test]
-    fn fill_clips_negative() {
-        let mut buf = vec![0u8; 4 * 4];
-        let mut px = Pixmap::new(4, 4, &mut buf);
-        px.fill_rect(-2, -1, 4, 3, 9);
-        assert_eq!(px.data[0], 9);
-        assert_eq!(px.data[2], 0);
-    }
-
-    #[test]
-    fn blit_copies_rows() {
-        let mut buf = vec![0u8; 6 * 3];
-        let src = [1u8, 2, 3, 4, 5, 6];
-        let mut px = Pixmap::new(6, 3, &mut buf);
-        px.blit(&src, 3, 0, 0, 2, 1, 3, 2);
-        assert_eq!(&px.data[6..12], &[0, 0, 1, 2, 3, 0]);
-        assert_eq!(&px.data[12..18], &[0, 0, 4, 5, 6, 0]);
-    }
 
     #[test]
     fn masked_blit_thresholds() {

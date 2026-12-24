@@ -1,7 +1,7 @@
 name: check
 on:
   push:
-    branches: [temp, dev, nightly, canary, main]
+    branches: ["pr/**", dev, nightly, canary, main]
   pull_request:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

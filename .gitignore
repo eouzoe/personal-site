@@ -28,3 +28,5 @@ __pycache__/
 /AGENTS.md
 /alchemy.run.ts
 /build-dist.nu
+
+/orders/

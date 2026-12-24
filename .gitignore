@@ -13,6 +13,8 @@ result*
 /verify-report.txt
 /verify-report.txt.sig
 __pycache__/
+/node_modules/
+/.alchemy/
 /tasks/sign-workspace/*
 !/tasks/sign-workspace/.gitkeep
 /site_verify_c

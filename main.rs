@@ -1384,9 +1384,195 @@ fn sign_with_key(root: &Path, key: &str) {
     }
 }
 
+const PR_MAX_FILES: usize = 10;
+const PR_MAX_LINES: usize = 200;
+
+fn pr_generated(path: &str) -> bool {
+    matches!(
+        path,
+        "Cargo.lock"
+            | "bun.lock"
+            | "formal/vectors.txt"
+            | "formal/date_vectors.txt"
+            | "docs/2026-12-23-verify.md"
+            | "docs/2026-12-23-verify.md.sig"
+    )
+}
+
+fn pr_category(path: &str) -> &'static str {
+    if path.starts_with("formal/") {
+        "formal"
+    } else if path.starts_with("display/") {
+        "display"
+    } else if path.starts_with(".github/")
+        || path.starts_with("tasks/")
+        || matches!(
+            path,
+            "verify-all"
+                | "sign-via-oikos.nu"
+                | "build-dist.nu"
+                | "alchemy.run.ts"
+                | "package.json"
+                | "bun.lock"
+        )
+    {
+        "ci"
+    } else if path.starts_with("docs/")
+        || path.starts_with("orders/")
+        || matches!(path, "README.md" | "AGENTS.md" | ".gitignore")
+    {
+        "docs"
+    } else if (path.ends_with(".nix") && !path.contains('/'))
+        || path.starts_with("npins/")
+        || matches!(path, "devenv.yaml" | "devenv.lock")
+    {
+        "nix"
+    } else {
+        "site"
+    }
+}
+
+fn added_line_is_comment(path: &str, line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with("//") || t.starts_with("/*") || t.starts_with("<!--") {
+        return true;
+    }
+    if t.starts_with('#') && !t.starts_with("#!") && !t.starts_with("#[") {
+        return path == "verify-all"
+            || matches!(
+                path.rsplit('.').next(),
+                Some("py" | "nu" | "nix" | "yml" | "yaml" | "toml")
+            );
+    }
+    false
+}
+
+fn valid_commit_title(s: &str) -> bool {
+    if s.len() > 72 || s.is_empty() || !s.chars().all(|c| c.is_ascii() && !c.is_control()) {
+        return false;
+    }
+    let Some((head, rest)) = s.split_once(": ") else {
+        return false;
+    };
+    if rest.trim().is_empty() {
+        return false;
+    }
+    let (kind, scope_ok) = match head.strip_suffix('!') {
+        Some(h) => (h, true),
+        None => (head, true),
+    };
+    let _ = scope_ok;
+    let (kind, scope) = match kind.split_once('(') {
+        Some((k, sc)) => {
+            if !sc.ends_with(')') || sc.len() < 2 {
+                return false;
+            }
+            (k, &sc[..sc.len() - 1])
+        }
+        None => (kind, ""),
+    };
+    if !matches!(
+        kind,
+        "feat" | "fix" | "docs" | "build" | "ci" | "test" | "refactor" | "chore"
+    ) {
+        return false;
+    }
+    scope
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn git_out(args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).output().ok()?;
+    if out.status.success() {
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        None
+    }
+}
+
+fn prcheck(base: &str) -> ! {
+    let mut errs: Vec<String> = Vec::new();
+    let names = git_out(&["diff", "--name-only", base]).unwrap_or_else(|| {
+        fail(&format!(
+            "prcheck: git diff {base} failed (base ref missing?)"
+        ))
+    });
+    let files: Vec<&str> = names.lines().filter(|l| !l.is_empty()).collect();
+    let counted: Vec<&&str> = files.iter().filter(|f| !pr_generated(f)).collect();
+    if counted.len() > PR_MAX_FILES {
+        errs.push(format!(
+            "too many files: {} > {PR_MAX_FILES} (generated files excluded)",
+            counted.len()
+        ));
+    }
+    let mut cats: Vec<&str> = Vec::new();
+    for f in &counted {
+        let c = pr_category(f);
+        if !cats.contains(&c) {
+            cats.push(c);
+        }
+    }
+    if cats.len() > 1 {
+        errs.push(format!("multiple categories in one PR: {cats:?}"));
+    }
+    if let Some(numstat) = git_out(&["diff", "--numstat", base]) {
+        let mut total = 0usize;
+        for line in numstat.lines() {
+            let mut parts = line.split('\t');
+            let (a, d, path) = (
+                parts.next().unwrap_or("0"),
+                parts.next().unwrap_or("0"),
+                parts.next().unwrap_or(""),
+            );
+            if pr_generated(path) {
+                continue;
+            }
+            total += a.parse::<usize>().unwrap_or(0) + d.parse::<usize>().unwrap_or(0);
+        }
+        if total > PR_MAX_LINES {
+            errs.push(format!("too many changed lines: {total} > {PR_MAX_LINES}"));
+        }
+    }
+    if let Some(diff) = git_out(&["diff", "-U0", base]) {
+        let mut cur = "";
+        for line in diff.lines() {
+            if let Some(p) = line.strip_prefix("+++ b/") {
+                cur = p;
+                continue;
+            }
+            if let Some(added) = line.strip_prefix('+') {
+                if !added.is_empty() && added_line_is_comment(cur, added) {
+                    errs.push(format!("comment added in {cur}: {}", added.trim()));
+                }
+            }
+        }
+    }
+    if let Some(titles) = git_out(&["log", "--format=%s", &format!("{base}..HEAD")]) {
+        for t in titles.lines().filter(|l| !l.is_empty()) {
+            if !valid_commit_title(t) {
+                errs.push(format!("bad commit title: {t}"));
+            }
+        }
+    }
+    if errs.is_empty() {
+        println!(
+            "prcheck OK: {} file(s), category {:?}",
+            counted.len(),
+            cats.first().unwrap_or(&"none")
+        );
+        exit(0);
+    }
+    for e in &errs {
+        eprintln!("PRCHECK FAILED: {e}");
+    }
+    exit(1);
+}
+
 fn main() {
     let root = env::current_dir().unwrap();
     match env::args().nth(1).as_deref() {
+        Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),
         None => build(&root),
@@ -1679,6 +1865,35 @@ mod tests {
                 rest = &after[1..];
             }
         }
+    }
+
+    #[test]
+    fn pr_rules_helpers() {
+        assert_eq!(pr_category("main.rs"), "site");
+        assert_eq!(pr_category("formal/spec.lean"), "formal");
+        assert_eq!(pr_category("display/display-core/src/lib.rs"), "display");
+        assert_eq!(pr_category("pkgs.nix"), "nix");
+        assert_eq!(pr_category("npins/sources.json"), "nix");
+        assert_eq!(pr_category(".github/workflows/ci.yml"), "ci");
+        assert_eq!(pr_category("verify-all"), "ci");
+        assert_eq!(pr_category("docs/threat-model.md"), "docs");
+        assert_eq!(pr_category("README.md"), "docs");
+        assert!(added_line_is_comment("main.rs", "// hello"));
+        assert!(added_line_is_comment("verify-all", "# comment"));
+        assert!(!added_line_is_comment("main.rs", "#[test]"));
+        assert!(!added_line_is_comment("main.rs", "let u = \"https://x\";"));
+        assert!(!added_line_is_comment(
+            "verify-all",
+            "#!/usr/bin/env python3"
+        ));
+        assert!(valid_commit_title("feat(site): add checker"));
+        assert!(valid_commit_title("fix: correct href resolution"));
+        assert!(valid_commit_title("feat(display): add blitter!"));
+        assert!(!valid_commit_title("update stuff"));
+        assert!(!valid_commit_title("feat(site): 新增功能"));
+        assert!(!valid_commit_title("feat(site): "));
+        assert!(pr_generated("formal/vectors.txt"));
+        assert!(!pr_generated("main.rs"));
     }
 
     #[test]

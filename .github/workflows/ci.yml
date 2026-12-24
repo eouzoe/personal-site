@@ -9,6 +9,15 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  prcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      - run: nix-shell dev-shell.nix --run 'cargo build --offline && ./target/debug/site prcheck main'
   fast:
     runs-on: ubuntu-latest
     timeout-minutes: 20

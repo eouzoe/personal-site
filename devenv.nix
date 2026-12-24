@@ -2,8 +2,10 @@ let
   lib = import ./pkgs.nix { };
 in
 {
-  packages = [ lib.toolchain ];
+  packages = [ lib.toolchain lib.pkgs.python3 ];
   env.SOURCE_DATE_EPOCH = "0";
+
+  processes.site-server.exec = "python3 -m http.server 8794 --bind 127.0.0.1 -d dist";
 
   tasks = {
     "site:build" = {

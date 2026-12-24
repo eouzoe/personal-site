@@ -1969,7 +1969,7 @@ fn prcheck(base: &str) -> ! {
                 continue;
             }
             if let Some(added) = line.strip_prefix('+') {
-                if !added.is_empty() && added_line_is_comment(cur, added) {
+                if !added.is_empty() && !pr_generated(cur) && added_line_is_comment(cur, added) {
                     errs.push(format!("comment added in {cur}: {}", added.trim()));
                 }
                 if is_version_line(cur, added)

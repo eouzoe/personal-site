@@ -83,7 +83,7 @@ jobs:
       - run: export PATH="$HOME/.elan/bin:$PATH" && lean --root=. -o formal/spec.olean formal/spec.lean && LEAN_PATH="$PWD" leanchecker formal.spec
       - run: python3 formal/gen_verify.py --check
       - run: rustup toolchain install nightly-2026-12-21
-      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup override set nightly-2026-12-21 && RUSTUP_TOOLCHAIN=nightly-2026-12-21 /tmp/verus/verus-x86-linux/verus formal/verify.rs
+      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install 1.100.1-x86_64-unknown-linux-gnu && /tmp/verus/verus-x86-linux/verus formal/verify.rs
   display:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -169,7 +169,7 @@ jobs:
         with:
           extra-conf: experimental-features = nix-command flakes ca-derivations
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
-      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install nightly-2026-12-21
+      - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install nightly-2026-12-21 && rustup toolchain install 1.100.1-x86_64-unknown-linux-gnu
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.5

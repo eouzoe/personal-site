@@ -1,4 +1,4 @@
-Contact: mailto:security@example.invalid
-Expires: 2027-12-22T00:00:00Z
-Canonical: https://example.invalid/.well-known/security.txt
+Contact: https://github.com/eouzoe
+Expires: 2027-12-24T00:00:00Z
+Canonical: https://raw.githubusercontent.com/eouzoe/personal-site/main/security.txt
 Preferred-Languages: zh-Hant, en

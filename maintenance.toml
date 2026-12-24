@@ -32,3 +32,13 @@ update = "edit claims.toml; CI nightly claims job re-runs every bound command (l
 name = "verify snapshot"
 path = "docs/2026-12-23-verify.md"
 update = "run ./verify-all with SIGNING_KEY, then commit the report and its signature as a standalone docs commit"
+
+[[item]]
+name = "cross-toolchain reproducibility"
+path = "docs/branches.md"
+update = "second toolchain (rustup vs fenix) build, compare dist tree hash; VM snapshot approach TBD, tracked in docs/branches.md"
+
+[[item]]
+name = "release attestation (SBOM/SLSA)"
+path = ".github/workflows/release.yml"
+update = "on tagged releases only; attestation verify command documented in README after first tagged release"

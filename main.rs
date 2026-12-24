@@ -2723,6 +2723,7 @@ mod tests {
             "verifyall:",
             "repro-build:",
             "repro-compare:",
+            "charon-spike:",
         ] {
             assert!(y.contains(job), "ci.yml missing job {job}");
         }
@@ -2738,7 +2739,7 @@ mod tests {
         );
         assert!(y.contains("fetch-depth: 0"), "prcheck needs full history");
         assert!(
-            y.contains("nix-shell dev-shell.nix --run 'python3 display/build_demo.py'"),
+            y.contains("nix-shell dev-shell.nix --run 'python3 display/build_demo.py && python3 display/build_verify.py"),
             "display job must run inside nix dev shell"
         );
     }

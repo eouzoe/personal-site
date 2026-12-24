@@ -77,3 +77,19 @@ kind = "checked"
 cmd = "cargo test --offline check_e2e_tamper_matrix"
 expires = "2027-12-31"
 residual = "Signature check exercised in sign_replaces_stale_sig_and_verifies"
+
+[[claim]]
+id = "merkle-inclusion"
+level = 2
+kind = "tested"
+cmd = "cargo test --offline check_e2e_tamper_matrix"
+expires = "2027-12-31"
+residual = "Root recomputation and per-page proof exercised in tamper matrix; browser WASM verifier tested separately"
+
+[[claim]]
+id = "wasm-verifier"
+level = 2
+kind = "tested"
+cmd = "cargo test --manifest-path display/Cargo.toml -p verify-wasm"
+expires = "2027-12-31"
+residual = "Native vectors incl. RFC8032; browser end-to-end checked manually, not in claims job"

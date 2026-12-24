@@ -24,6 +24,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      with:
+        extra-conf: experimental-features = nix-command flakes ca-derivations
       - id: pr
         run: |
           nix-shell dev-shell.nix --run 'cargo build --offline'
@@ -41,6 +43,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      with:
+        extra-conf: experimental-features = nix-command flakes ca-derivations
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
         with:
           primary-key: nix-${{ hashFiles('npins/sources.json', 'pkgs.nix') }}
@@ -63,6 +67,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      with:
+        extra-conf: experimental-features = nix-command flakes ca-derivations
       - run: nix-shell dev-shell.nix --run 'cargo test'
       - run: nix-shell dev-shell.nix --run 'cargo clippy --all-targets -- -D warnings && cargo fmt --check'
       - run: nix-shell dev-shell.nix --run 'cargo miri test'
@@ -91,6 +97,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      with:
+        extra-conf: experimental-features = nix-command flakes ca-derivations
       - id: changes
         run: |
           git fetch --no-tags origin main || true
@@ -162,6 +170,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      with:
+        extra-conf: experimental-features = nix-command flakes ca-derivations
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
         with:
           primary-key: nix-${{ hashFiles('npins/sources.json', 'pkgs.nix') }}
@@ -198,6 +208,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      with:
+        extra-conf: experimental-features = nix-command flakes ca-derivations
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -234,6 +246,8 @@ jobs:
         run: cargo build --release --offline && ./target/release/site
       - if: matrix.label == 'ubuntu2404-nix'
         uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+        with:
+          extra-conf: experimental-features = nix-command flakes ca-derivations
       - if: matrix.label == 'ubuntu2404-nix'
         run: |
           nix-build --extra-experimental-features 'nix-command flakes ca-derivations' site-package.nix -o result-site
@@ -267,6 +281,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+      with:
+        extra-conf: experimental-features = nix-command flakes ca-derivations
       - run: |
           cd formal/charon-spike
           timeout 1200 nix --extra-experimental-features 'nix-command flakes' run github:AeneasVerif/charon -- cargo --preset=aeneas --dest-file model.llbc --lib --locked

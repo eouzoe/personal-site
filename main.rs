@@ -1492,6 +1492,80 @@ fn git_out(args: &[&str]) -> Option<String> {
     }
 }
 
+fn valid_branch_name(branch: &str) -> bool {
+    if matches!(branch, "main" | "dev" | "nightly" | "canary") {
+        return true;
+    }
+    let Some(slug) = branch
+        .strip_prefix("temp/")
+        .or_else(|| branch.strip_prefix("exp/"))
+    else {
+        return false;
+    };
+    !slug.is_empty()
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && slug
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            .unwrap_or(false)
+        && !slug.ends_with('-')
+}
+
+fn changelog_group(title: &str) -> Option<&'static str> {
+    let head = title.split(':').next()?;
+    if head.ends_with('!') {
+        return Some("Changed");
+    }
+    let kind = head.trim_end_matches('!');
+    let kind = kind.split('(').next().unwrap_or(kind);
+    match kind {
+        "feat" => Some("Added"),
+        "fix" => Some("Fixed"),
+        "refactor" | "perf" => Some("Changed"),
+        "docs" => Some("Docs"),
+        "build" => Some("Build"),
+        "ci" => Some("CI"),
+        "test" => Some("Tests"),
+        "chore" => Some("Chore"),
+        _ => None,
+    }
+}
+
+fn changelog_cmd() -> ! {
+    let last_tag = git_out(&["describe", "--tags", "--abbrev=0"]);
+    let range = match last_tag.as_deref().filter(|t| !t.is_empty()) {
+        Some(tag) => format!("{tag}..HEAD"),
+        None => "HEAD".to_string(),
+    };
+    let titles = git_out(&["log", "--format=%s", &range])
+        .unwrap_or_else(|| fail("changelog: git log failed"));
+    let order = [
+        "Added", "Changed", "Fixed", "Tests", "Build", "CI", "Docs", "Chore",
+    ];
+    let mut groups: Vec<(&str, Vec<&str>)> = order.iter().map(|g| (*g, Vec::new())).collect();
+    for t in titles.lines().filter(|l| !l.is_empty()) {
+        if let Some(g) = changelog_group(t) {
+            if let Some((_, items)) = groups.iter_mut().find(|(name, _)| *name == g) {
+                items.push(t);
+            }
+        }
+    }
+    println!("# Changelog");
+    for (name, items) in &groups {
+        if items.is_empty() {
+            continue;
+        }
+        println!("\n## {name}");
+        for item in items {
+            println!("- {item}");
+        }
+    }
+    exit(0);
+}
+
 fn prcheck(base: &str) -> ! {
     let mut errs: Vec<String> = Vec::new();
     let names = git_out(&["diff", "--name-only", base]).unwrap_or_else(|| {
@@ -1547,6 +1621,12 @@ fn prcheck(base: &str) -> ! {
                     errs.push(format!("comment added in {cur}: {}", added.trim()));
                 }
             }
+        }
+    }
+    if let Some(branch) = git_out(&["branch", "--show-current"]) {
+        let branch = branch.trim();
+        if !branch.is_empty() && !valid_branch_name(branch) {
+            errs.push(format!("bad branch name: {branch} (expected main|dev|nightly|canary|temp/<slug>|exp/<slug>)"));
         }
     }
     if let Some(titles) = git_out(&["log", "--format=%s", &format!("{base}..HEAD")]) {
@@ -1712,6 +1792,7 @@ fn main() {
     match env::args().nth(1).as_deref() {
         Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
         Some("claims") => claims_cmd(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("changelog") => changelog_cmd(),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),
         None => build(&root),
@@ -2076,6 +2157,22 @@ mod tests {
         assert_eq!(claim_evidence_level("proof", true), 3);
         assert_eq!(claim_evidence_level("proof", false), 0);
         assert!(claims[0].level > claim_evidence_level(&claims[0].kind, true));
+    }
+
+    #[test]
+    fn branch_and_changelog_rules() {
+        assert!(valid_branch_name("main"));
+        assert!(valid_branch_name("canary"));
+        assert!(valid_branch_name("temp/add-scanner-tests"));
+        assert!(valid_branch_name("exp/charon-spike"));
+        assert!(!valid_branch_name("temp/"));
+        assert!(!valid_branch_name("temp/-bad"));
+        assert!(!valid_branch_name("temp/bad_slug"));
+        assert!(!valid_branch_name("feature-xyz"));
+        assert_eq!(changelog_group("feat(site): add x"), Some("Added"));
+        assert_eq!(changelog_group("fix!: correct href"), Some("Changed"));
+        assert_eq!(changelog_group("docs: update tiers"), Some("Docs"));
+        assert_eq!(changelog_group("random title"), None);
     }
 
     #[test]

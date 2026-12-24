@@ -30,3 +30,6 @@ __pycache__/
 /build-dist.nu
 
 /orders/
+
+/package.json
+/bun.lock

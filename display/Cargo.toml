@@ -1,5 +1,5 @@
 [workspace]
-members = ["display-core", "display-build", "display-runtime"]
+members = ["display-core", "display-build", "display-runtime", "verify-wasm"]
 resolver = "2"
 
 [profile.release]

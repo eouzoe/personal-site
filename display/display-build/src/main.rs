@@ -139,7 +139,7 @@ fn optimal_breaks(widths: &[i32], spaces: &[i32], max_w: i32) -> Vec<usize> {
         v
     };
     let seg_w = |i: usize, j: usize| -> i64 {
-        prefix[j] - prefix[i] - if j > i + 1 { spaces[i + 1] as i64 } else { 0 }
+        prefix[j] - prefix[i] - if i > 0 { spaces[i] as i64 } else { 0 }
     };
     let inf = i64::MAX / 4;
     let mut dp = vec![inf; n + 1];
@@ -195,11 +195,19 @@ mod tests {
     use super::optimal_breaks;
 
     #[test]
-    fn optimal_breaks_never_worse_than_greedy_slack() {
-        let widths = [300, 300, 300, 300, 300];
-        let spaces = [0, 10, 10, 10, 10];
-        let breaks = optimal_breaks(&widths, &spaces, 1000);
-        assert_eq!(breaks, vec![3, 5]);
+    fn optimal_breaks_beats_greedy_first_fit() {
+        let widths = [31, 31, 74, 39, 11, 35, 79];
+        let spaces = [0, 10, 10, 10, 10, 10, 10];
+        let breaks = optimal_breaks(&widths, &spaces, 100);
+        assert_eq!(breaks, vec![2, 3, 4, 6, 7]);
+    }
+
+    #[test]
+    fn optimal_breaks_mixed_space_widths() {
+        let widths = [100, 100, 100];
+        let spaces = [0, 50, 0];
+        let breaks = optimal_breaks(&widths, &spaces, 220);
+        assert_eq!(breaks, vec![1, 3]);
     }
 
     #[test]

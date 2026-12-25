@@ -126,35 +126,41 @@ impl<'a> GlyphCache<'a> {
     }
 }
 
-fn optimal_breaks(widths: &[i32], spaces: &[i32], max_w: i32) -> Vec<usize> {
-    let n = widths.len();
+struct BreakAtom {
+    text: String,
+    width: i32,
+    space_before: i32,
+}
+
+fn optimal_breaks(atoms: &[BreakAtom], max_w: i32) -> Vec<usize> {
+    let n = atoms.len();
     if n == 0 {
         return Vec::new();
     }
-    let prefix: Vec<i64> = {
-        let mut v = vec![0i64; n + 1];
-        for i in 0..n {
-            v[i + 1] = v[i] + widths[i] as i64 + if i > 0 { spaces[i] as i64 } else { 0 };
-        }
-        v
-    };
-    let seg_w = |i: usize, j: usize| -> i64 {
-        prefix[j] - prefix[i] - if i > 0 { spaces[i] as i64 } else { 0 }
-    };
     let inf = i64::MAX / 4;
     let mut dp = vec![inf; n + 1];
     let mut prev = vec![usize::MAX; n + 1];
     dp[n] = 0;
     for i in (0..n).rev() {
-        let mut j = i + 1;
-        while j <= n {
-            let w = seg_w(i, j);
-            if w > max_w as i64 && j > i + 1 {
+        let mut seg_w: i64 = 0;
+        for j in (i + 1)..=n {
+            let atom = &atoms[j - 1];
+            seg_w += atom.width as i64
+                + if j - 1 > i {
+                    atom.space_before as i64
+                } else {
+                    0
+                };
+            if seg_w > max_w as i64 && j > i + 1 {
                 break;
             }
-            let slack = if j == n { 0 } else { (max_w as i64 - w).max(0) };
-            let overflow = if w > max_w as i64 {
-                (w - max_w as i64) * (w - max_w as i64) * 1024
+            let slack = if j == n {
+                0
+            } else {
+                (max_w as i64 - seg_w).max(0)
+            };
+            let overflow = if seg_w > max_w as i64 {
+                (seg_w - max_w as i64) * (seg_w - max_w as i64) * 1024
             } else {
                 0
             };
@@ -163,10 +169,9 @@ fn optimal_breaks(widths: &[i32], spaces: &[i32], max_w: i32) -> Vec<usize> {
                 dp[i] = cost;
                 prev[i] = j;
             }
-            if w >= max_w as i64 {
+            if seg_w >= max_w as i64 {
                 break;
             }
-            j += 1;
         }
     }
     let mut breaks = Vec::new();
@@ -192,33 +197,46 @@ fn is_cjk(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::optimal_breaks;
+    fn atoms(pairs: &[(i32, i32)]) -> Vec<super::BreakAtom> {
+        pairs
+            .iter()
+            .map(|(w, sp)| super::BreakAtom {
+                text: String::new(),
+                width: *w,
+                space_before: *sp,
+            })
+            .collect()
+    }
 
     #[test]
     fn optimal_breaks_beats_greedy_first_fit() {
-        let widths = [31, 31, 74, 39, 11, 35, 79];
-        let spaces = [0, 10, 10, 10, 10, 10, 10];
-        let breaks = optimal_breaks(&widths, &spaces, 100);
-        assert_eq!(breaks, vec![2, 3, 4, 6, 7]);
+        let atoms = atoms(&[
+            (31, 0),
+            (31, 10),
+            (74, 10),
+            (39, 10),
+            (11, 10),
+            (35, 10),
+            (79, 10),
+        ]);
+        assert_eq!(super::optimal_breaks(&atoms, 100), vec![2, 3, 4, 6, 7]);
     }
 
     #[test]
     fn optimal_breaks_mixed_space_widths() {
-        let widths = [100, 100, 100];
-        let spaces = [0, 50, 0];
-        let breaks = optimal_breaks(&widths, &spaces, 220);
-        assert_eq!(breaks, vec![1, 3]);
+        let atoms = atoms(&[(100, 0), (100, 50), (100, 0)]);
+        assert_eq!(super::optimal_breaks(&atoms, 220), vec![1, 3]);
     }
 
     #[test]
     fn optimal_breaks_single_overflow_atom() {
-        let breaks = optimal_breaks(&[2000, 100], &[0, 10], 1000);
-        assert_eq!(breaks, vec![1, 2]);
+        let atoms = atoms(&[(2000, 0), (100, 10)]);
+        assert_eq!(super::optimal_breaks(&atoms, 1000), vec![1, 2]);
     }
 
     #[test]
     fn optimal_breaks_empty() {
-        assert!(optimal_breaks(&[], &[], 1000).is_empty());
+        assert!(super::optimal_breaks(&[], 1000).is_empty());
     }
 }
 
@@ -332,16 +350,24 @@ fn main() {
         if !spaces.is_empty() {
             spaces[0] = 0;
         }
-        let widths: Vec<i32> = atoms.iter().map(|a| cache.word_width(0, a, 48.0)).collect();
-        let breaks = optimal_breaks(&widths, &spaces, max_w);
+        let break_atoms: Vec<BreakAtom> = atoms
+            .iter()
+            .zip(spaces.iter())
+            .map(|(text, space_before)| BreakAtom {
+                text: text.clone(),
+                width: cache.word_width(0, text, 48.0),
+                space_before: *space_before,
+            })
+            .collect();
+        let breaks = optimal_breaks(&break_atoms, max_w);
         let mut start = 0usize;
         for end in breaks {
             let mut line = String::new();
-            for (k, atom) in atoms[start..end].iter().enumerate() {
-                if k > 0 && spaces[start + k] > 0 {
+            for (k, atom) in break_atoms[start..end].iter().enumerate() {
+                if k > 0 && atom.space_before > 0 {
                     line.push(' ');
                 }
-                line.push_str(atom);
+                line.push_str(&atom.text);
             }
             lines.push(line);
             start = end;

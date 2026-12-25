@@ -479,7 +479,6 @@ fn main() {
                         width,
                         space_before: if pending_space { space_w } else { 0 },
                     });
-                    pending_space = false;
                 }
                 pending_space = true;
             } else if is_cjk(ch) {

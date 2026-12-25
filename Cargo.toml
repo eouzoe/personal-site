@@ -7,6 +7,9 @@ edition = "2021"
 name = "site"
 path = "main.rs"
 
+[dev-dependencies]
+proptest = "=1.12.0"
+
 [lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(kani)'] }
 unsafe_code = "forbid"

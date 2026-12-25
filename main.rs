@@ -3193,6 +3193,9 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn scan_html_mutation_fuzz_invariants() {
+        use proptest::prop_assert;
+        use proptest::strategy::Strategy;
+        use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
         let existing: HashSet<String> = ["index.html", "a/sample.html", "style.0123456789ab.css"]
             .iter()
             .map(|s| s.to_string())
@@ -3200,34 +3203,30 @@ mod tests {
         let css = b"css-bytes".to_vec();
         let base = "<html><head><title>t</title><link rel=\"stylesheet\" href=\"style.0123456789ab.css\"></head><body><p><a href=\"a/sample.html\">x</a></p></body></html>";
         let charset: Vec<char> = "<>/=\"'-! abcscriptonh".chars().collect();
-        let mut state: u64 = 0x9e3779b97f4a7c15;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
-        for _ in 0..2000 {
-            let mut mutated: Vec<char> = base.chars().collect();
-            let n_mut = 1 + (next() % 3) as usize;
-            for _ in 0..n_mut {
-                if mutated.is_empty() {
-                    break;
-                }
-                let pos = (next() as usize) % mutated.len();
-                match next() % 3 {
-                    0 => {
-                        mutated[pos] = charset[(next() as usize) % charset.len()];
+        let strategy =
+            proptest::collection::vec((0u8..3, 0u32..4096, 0u8..128), 1..=3).prop_map(move |ops| {
+                let mut mutated: Vec<char> = base.chars().collect();
+                for (kind, pos_mod, ch) in ops {
+                    if mutated.is_empty() {
+                        break;
                     }
-                    1 => {
-                        mutated.insert(pos, charset[(next() as usize) % charset.len()]);
-                    }
-                    _ => {
-                        mutated.remove(pos);
+                    let pos = (pos_mod as usize) % mutated.len();
+                    let c = charset[(ch as usize) % charset.len()];
+                    match kind {
+                        0 => mutated[pos] = c,
+                        1 => mutated.insert(pos, c),
+                        _ => {
+                            mutated.remove(pos);
+                        }
                     }
                 }
-            }
-            let text: String = mutated.into_iter().collect();
+                mutated.into_iter().collect::<String>()
+            });
+        let mut runner = TestRunner::new_with_rng(
+            Config::with_cases(2000),
+            TestRng::from_seed(RngAlgorithm::ChaCha, &[7u8; 32]),
+        );
+        match runner.run(&strategy, |text| {
             let errs = scan_html(
                 "index.html",
                 &text,
@@ -3237,23 +3236,27 @@ mod tests {
             );
             if errs.is_empty() {
                 let lower = text.to_lowercase();
-                assert!(
+                prop_assert!(
                     !lower.contains("<script"),
                     "accepted page contains script: {text}"
                 );
-                assert!(
+                prop_assert!(
                     !text.contains("<!--"),
                     "accepted page contains comment: {text}"
                 );
-                assert!(
+                prop_assert!(
                     !lower.contains("onclick"),
                     "accepted page contains handler: {text}"
                 );
-                assert!(
+                prop_assert!(
                     !lower.contains("href=\"javascript:"),
                     "accepted page contains javascript href: {text}"
                 );
             }
+            Ok(())
+        }) {
+            Ok(()) => {}
+            Err(e) => panic!("scan_html mutation invariant failed: {e}"),
         }
     }
 

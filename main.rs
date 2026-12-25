@@ -11,7 +11,7 @@ const MAX_INPUT: usize = 256 * 1024;
 const MAX_LINES: usize = 10_000;
 const CSS: &str = "body{background:#e8e3d3;color:#14201c;font-family:Georgia,'Times New Roman',serif;margin:0}main{max-width:600px;margin:0 auto;padding:24px 16px 48px}h1{font-size:22px;letter-spacing:.04em;margin:0 0 8px}h2{font-size:17px;margin:28px 0 8px;color:#234034}h3{font-size:15px;margin:20px 0 6px}p,li{font-size:15px;line-height:1.7}a{color:#1d4e5e}a:visited{color:#5b3a6e}code,pre{font-family:'Courier New',monospace}pre{background:#14201c;color:#e8e3d3;padding:12px;overflow-x:auto;font-size:13px}blockquote{border-left:3px solid #6b5a2e;margin:16px 0;padding:4px 12px;color:#234034}.stamp{display:inline-block;border:1px solid #6b5a2e;color:#6b5a2e;padding:1px 6px;font-size:11px;letter-spacing:.15em}.meta{font-family:'Courier New',monospace;font-size:12px;color:#4a5a52}footer{border-top:3px double #6b5a2e;margin-top:40px;padding-top:12px;font-size:12px}@media print{body{background:#fff}main{max-width:none}}";
 
-const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/verify.html\n  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
+const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n  X-Frame-Options: DENY\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n\n/verify.html\n  ! Content-Security-Policy\n  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
 const MAX_ARTICLES: usize = 1000;
 
 const K: [u32; 64] = [
@@ -2646,6 +2646,30 @@ mod tests {
         for d in &deny {
             assert!(!tracked.contains(d), "denied file tracked: {d}");
         }
+    }
+
+    #[test]
+    fn headers_verify_block_detaches_global_csp() {
+        let verify_pos = HEADERS_TEXT.find("/verify.html").expect("verify block");
+        let verify_block = &HEADERS_TEXT[verify_pos..];
+        let detach = verify_block
+            .find("! Content-Security-Policy")
+            .expect("detach");
+        let csp = verify_block
+            .find("Content-Security-Policy:")
+            .expect("verify csp");
+        assert!(
+            detach < csp,
+            "verify CSP must detach the global CSP first (Workers joins duplicate headers)"
+        );
+        assert!(
+            HEADERS_TEXT.contains("X-Frame-Options: DENY"),
+            "global frame protection"
+        );
+        assert!(
+            HEADERS_TEXT.contains("Permissions-Policy:"),
+            "global permissions policy"
+        );
     }
 
     #[test]

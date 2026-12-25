@@ -30,7 +30,7 @@ jobs:
         run: |
           nix-shell dev-shell.nix --run 'cargo build'
           if [[ "$GITHUB_HEAD_REF" == pr/* || "$GITHUB_REF_NAME" == pr/* ]]; then
-            cat=$(nix-shell dev-shell.nix --run './target/debug/site prcheck main --emit-category' | tail -1)
+            cat=$(nix-shell dev-shell.nix --run './target/debug/site prcheck origin/main --emit-category' | tail -1)
           else
             cat=none
           fi

@@ -22,22 +22,6 @@ impl<'a> Pixmap<'a> {
         }
     }
 
-    fn clip(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
-        let x0 = x.max(0);
-        let y0 = y.max(0);
-        let x1 = (x + w).min(self.w as i32);
-        let y1 = (y + h).min(self.h as i32);
-        if x1 <= x0 || y1 <= y0 {
-            return None;
-        }
-        Some((
-            x0 as usize,
-            y0 as usize,
-            (x1 - x0) as usize,
-            (y1 - y0) as usize,
-        ))
-    }
-
     pub fn blit_masked(
         &mut self,
         mask: &[u8],

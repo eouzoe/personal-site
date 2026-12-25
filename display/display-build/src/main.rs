@@ -126,6 +126,94 @@ impl<'a> GlyphCache<'a> {
     }
 }
 
+fn optimal_breaks(widths: &[i32], spaces: &[i32], max_w: i32) -> Vec<usize> {
+    let n = widths.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let prefix: Vec<i64> = {
+        let mut v = vec![0i64; n + 1];
+        for i in 0..n {
+            v[i + 1] = v[i] + widths[i] as i64 + if i > 0 { spaces[i] as i64 } else { 0 };
+        }
+        v
+    };
+    let seg_w = |i: usize, j: usize| -> i64 {
+        prefix[j] - prefix[i] - if j > i + 1 { spaces[i + 1] as i64 } else { 0 }
+    };
+    let inf = i64::MAX / 4;
+    let mut dp = vec![inf; n + 1];
+    let mut prev = vec![usize::MAX; n + 1];
+    dp[n] = 0;
+    for i in (0..n).rev() {
+        let mut j = i + 1;
+        while j <= n {
+            let w = seg_w(i, j);
+            if w > max_w as i64 && j > i + 1 {
+                break;
+            }
+            let slack = if j == n { 0 } else { (max_w as i64 - w).max(0) };
+            let overflow = if w > max_w as i64 {
+                (w - max_w as i64) * (w - max_w as i64) * 1024
+            } else {
+                0
+            };
+            let cost = slack * slack + overflow + if dp[j] >= inf { inf } else { dp[j] };
+            if cost < dp[i] {
+                dp[i] = cost;
+                prev[i] = j;
+            }
+            if w >= max_w as i64 {
+                break;
+            }
+            j += 1;
+        }
+    }
+    let mut breaks = Vec::new();
+    let mut cur = 0usize;
+    while cur < n {
+        let nxt = if prev[cur] == usize::MAX {
+            n
+        } else {
+            prev[cur]
+        };
+        breaks.push(nxt);
+        cur = nxt;
+    }
+    breaks
+}
+
+fn is_cjk(c: char) -> bool {
+    let u = c as u32;
+    (0x2e80..=0x9fff).contains(&u)
+        || (0xf900..=0xfaff).contains(&u)
+        || (0xff00..=0xff60).contains(&u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::optimal_breaks;
+
+    #[test]
+    fn optimal_breaks_never_worse_than_greedy_slack() {
+        let widths = [300, 300, 300, 300, 300];
+        let spaces = [0, 10, 10, 10, 10];
+        let breaks = optimal_breaks(&widths, &spaces, 1000);
+        assert_eq!(breaks, vec![3, 5]);
+    }
+
+    #[test]
+    fn optimal_breaks_single_overflow_atom() {
+        let breaks = optimal_breaks(&[2000, 100], &[0, 10], 1000);
+        assert_eq!(breaks, vec![1, 2]);
+    }
+
+    #[test]
+    fn optimal_breaks_empty() {
+        assert!(optimal_breaks(&[], &[], 1000).is_empty());
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let input = args.get(1).map(|s| s.as_str()).unwrap_or("content/fox.txt");
@@ -165,7 +253,10 @@ fn main() {
     let serif_path = resolve_font("FONT_SERIF", &["Newsreader.ttf", "EBGaramond.ttf"]);
     let mono_path = resolve_font("FONT_MONO", &["Newsreader.ttf"]);
     let display_path = resolve_font("FONT_DISPLAY", &["Cinzel.ttf", "Newsreader.ttf"]);
-    let load_font = |path: &str| match fs::read(path).ok().and_then(|b| Font::from_bytes(b, FontSettings::default()).ok()) {
+    let load_font = |path: &str| match fs::read(path)
+        .ok()
+        .and_then(|b| Font::from_bytes(b, FontSettings::default()).ok())
+    {
         Some(f) => f,
         None => {
             eprintln!("refused: cannot load font {path}");
@@ -198,29 +289,54 @@ fn main() {
         if para.is_empty() {
             continue;
         }
-        let mut cur = String::new();
-        let mut cur_w = 0i32;
-        for word in para.split_whitespace() {
-            let ww = cache.word_width(0, word, 48.0);
-            let space = if cur.is_empty() {
-                0
+        let mut atoms: Vec<String> = Vec::new();
+        let mut spaces: Vec<i32> = Vec::new();
+        let space_w = cache.advance(0, ' ', 48.0).ceil() as i32;
+        let mut cur_word = String::new();
+        let mut pending_space = false;
+        let flush = |atoms: &mut Vec<String>,
+                     spaces: &mut Vec<i32>,
+                     cur_word: &mut String,
+                     pending: &mut bool| {
+            if !cur_word.is_empty() {
+                atoms.push(std::mem::take(cur_word));
+                spaces.push(if *pending { space_w } else { 0 });
+                *pending = false;
+            }
+        };
+        for ch in para.chars() {
+            if ch.is_whitespace() {
+                flush(&mut atoms, &mut spaces, &mut cur_word, &mut pending_space);
+                pending_space = true;
+            } else if is_cjk(ch) {
+                flush(&mut atoms, &mut spaces, &mut cur_word, &mut pending_space);
+                atoms.push(ch.to_string());
+                spaces.push(if pending_space { space_w } else { 0 });
+                pending_space = false;
             } else {
-                cache.advance(0, ' ', 48.0).ceil() as i32
-            };
-            let limit = max_w;
-            if cur_w + space + ww > limit && !cur.is_empty() {
-                lines.push(std::mem::take(&mut cur));
-                cur_w = 0;
+                cur_word.push(ch);
             }
-            if !cur.is_empty() {
-                cur.push(' ');
-                cur_w += space;
-            }
-            cur.push_str(word);
-            cur_w += ww;
         }
-        if !cur.is_empty() {
-            lines.push(cur);
+        flush(&mut atoms, &mut spaces, &mut cur_word, &mut pending_space);
+        if atoms.is_empty() {
+            continue;
+        }
+        if !spaces.is_empty() {
+            spaces[0] = 0;
+        }
+        let widths: Vec<i32> = atoms.iter().map(|a| cache.word_width(0, a, 48.0)).collect();
+        let breaks = optimal_breaks(&widths, &spaces, max_w);
+        let mut start = 0usize;
+        for end in breaks {
+            let mut line = String::new();
+            for (k, atom) in atoms[start..end].iter().enumerate() {
+                if k > 0 && spaces[start + k] > 0 {
+                    line.push(' ');
+                }
+                line.push_str(atom);
+            }
+            lines.push(line);
+            start = end;
         }
         lines.push(String::new());
     }

@@ -70,6 +70,7 @@ jobs:
       - run: nix-shell dev-shell.nix --run 'cargo test'
       - run: nix-shell dev-shell.nix --run 'cargo clippy --all-targets -- -D warnings && cargo fmt --check'
       - run: nix-shell dev-shell.nix --run 'cargo miri test'
+      - run: nix-shell dev-shell.nix --run 'cargo clippy --manifest-path display/Cargo.toml --all-targets -- -D warnings'
       - run: nix-shell dev-shell.nix --run 'rustc --edition=2021 -C opt-level=2 -Zsanitizer=address -o site_asan main.rs && ./site_asan && ./site_asan check --unsigned-ok'
   formal:
     needs: prcheck

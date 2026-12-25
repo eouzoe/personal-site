@@ -110,10 +110,10 @@ def main():
     before = sha256_file(vectors) if vectors.exists() else ""
     verus_bin = os.environ.get("VERUS_BIN") or shutil.which("verus")
 
-    ok &= run("cargo test", ["cargo", "test", "--offline"])
-    ok &= run("cargo clippy", ["cargo", "clippy", "--offline", "--all-targets", "--", "-D", "warnings"])
+    ok &= run("cargo test", ["cargo", "test"])
+    ok &= run("cargo clippy", ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"])
     ok &= run("cargo fmt --check", ["cargo", "fmt", "--check"])
-    ok &= run("cargo miri test", ["cargo", "miri", "test", "--offline"])
+    ok &= run("cargo miri test", ["cargo", "miri", "test"])
     ok &= run("lean compile", [str(pathlib.Path.home() / ".elan/bin/lean"), "formal/spec.lean"])
     ok &= run("lean vectors", [str(pathlib.Path.home() / ".elan/bin/lean"), "--run", "formal/spec.lean"])
     lean_bin = str(pathlib.Path.home() / ".elan/bin/lean")

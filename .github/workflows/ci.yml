@@ -28,7 +28,7 @@ jobs:
           extra-conf: experimental-features = nix-command flakes ca-derivations
       - id: pr
         run: |
-          nix-shell dev-shell.nix --run 'cargo build --offline'
+          nix-shell dev-shell.nix --run 'cargo build'
           if [[ "$GITHUB_REF_NAME" == pr/* ]]; then
             cat=$(nix-shell dev-shell.nix --run './target/debug/site prcheck main --emit-category' | tail -1)
           else
@@ -111,7 +111,7 @@ jobs:
             echo "display=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry/cache
@@ -147,7 +147,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/bin/kani
@@ -175,14 +175,50 @@ jobs:
       - run: curl -sSfL https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip -o /tmp/verus.zip && sha256sum -c <<< 'eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365  /tmp/verus.zip' && unzip -q /tmp/verus.zip -d /tmp/verus && rustup toolchain install nightly-2026-12-21 && rustup toolchain install 1.100.1-x86_64-unknown-linux-gnu
       - run: nix-shell dev-shell.nix --run './verify-all'
       - run: |
-          nix-shell dev-shell.nix --run 'cargo build --release --offline && ./target/release/site'
+          nix-shell dev-shell.nix --run 'cargo build --release && ./target/release/site'
       - run: curl -sSfL https://github.com/validator/validator/releases/download/latest/vnu.jar -o /tmp/vnu.jar && sha256sum -c <<< 'c1ff73b3d2c7977738f303e4d532d7ce8e10aa8bcbee21b5ea2324fbb6ee6b42  /tmp/vnu.jar' && java -jar /tmp/vnu.jar --errors-only dist/index.html dist/a/sample.html
       - run: ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s docs/2026-12-23-verify.md.sig < docs/2026-12-23-verify.md
       - run: |
           snap=$(git log -1 --format=%H -- docs/2026-12-23-verify.md)
-          if git rev-parse "$snap~1^{tree}" >/dev/null 2>&1; then
-            test "$(git rev-parse $snap~1^{tree})" = "$(grep '^tree:' docs/2026-12-23-verify.md | awk '{print $2}')"
+          tree_ref="${snap}~1^{tree}"
+          if git rev-parse "$tree_ref" >/dev/null 2>&1; then
+            test "$(git rev-parse "$tree_ref")" = "$(grep '^tree:' docs/2026-12-23-verify.md | awk '{print $2}')"
           fi
+  workflow-lint:
+    needs: prcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          curl -sSfL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o /tmp/actionlint.tar.gz
+          sha256sum -c <<< '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz'
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint -version
+          /tmp/actionlint .github/workflows/ci.yml .github/workflows/release.yml
+  mutation:
+    needs: prcheck
+    if: github.ref_name == 'nightly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+        with:
+          extra-conf: experimental-features = nix-command flakes ca-derivations
+      - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked cargo-mutants --version 27.1.0
+      - run: cargo mutants --in-place --timeout 120 --output mutants.out
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mutants-out
+          path: mutants.out
+          if-no-files-found: ignore
   claims:
     if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     runs-on: ubuntu-latest
@@ -194,7 +230,7 @@ jobs:
       - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
         with:
           extra-conf: experimental-features = nix-command flakes ca-derivations
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/bin/kani
@@ -203,7 +239,7 @@ jobs:
           key: kani-0.68.0-${{ runner.os }}
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
       - run: rustup toolchain install nightly-2026-12-21 && (test -x ~/.cargo/bin/cargo-kani || cargo install --locked kani-verifier --version 0.68.0) && cargo kani setup
-      - run: cargo build --offline && ./target/debug/site claims
+      - run: cargo build && ./target/debug/site claims
   repro-build:
     if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     strategy:
@@ -227,7 +263,7 @@ jobs:
       - if: matrix.label != 'ubuntu2404-nix'
         run: rustup toolchain install nightly-2026-12-21 && rustup default nightly-2026-12-21
       - if: matrix.label != 'ubuntu2404-nix'
-        run: cargo build --release --offline && ./target/release/site
+        run: cargo build --release && ./target/release/site
       - if: matrix.label == 'ubuntu2404-nix'
         uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
         with:
@@ -252,6 +288,6 @@ jobs:
           pattern: repro-*
           merge-multiple: true
       - run: |
-          first=$(cat */root.txt | head -1)
-          for f in */root.txt; do test "$(cat $f)" = "$first" || { echo "mismatch $f"; exit 1; }; done
+          first=$(cat -- ./*/root.txt | head -n 1)
+          for f in ./*/root.txt; do test "$(cat -- "$f")" = "$first" || { echo "mismatch $f"; exit 1; }; done
           echo "all repro roots equal: $first"

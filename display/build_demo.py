@@ -36,7 +36,7 @@ def main():
     html = html.replace("__CSS_SRI__", sri(OUT / "demo.css"))
     (OUT / "demo.html").write_text(html)
     print("built display/out/demo.html")
-    print("serve: python3 display/serve.py  ->  http://127.0.0.1:8736/demo.html")
+    print("serve: python3 -m http.server 8736 --directory display/out  ->  http://127.0.0.1:8736/demo.html")
 
 
 if __name__ == "__main__":

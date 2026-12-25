@@ -31,13 +31,11 @@ TOML 僅保留給工具鏈與工單等非政策設定，不再是政策真相源
 5. **claims engine**：`claims.toml`（每條：id、level、command）＋`./site claims` 執行並核對等級；README 表由它輸出。
 6. **policy.ncl 生成鏈**：政策常數抽出，生成 Lean／Rust／README 片段，比對測試防漂移。
 
-## 簽名 VM（借用 oikos，2026-12-23 定案待 oikos 端補 secret volume）
+## 簽名 VM（oikos 借用：已評估、未接入）
 
-查證 oikos 現況（`~/src/active/oikos`）：task 是 firecracker microvm（erofs store、無網路、`microvm.interfaces == []` 已斷言），workspace 由 Nix derivation 固定 staging，輸出走 `/oikos-out` volume；**沒有 secret 注入機制**——私鑰若放進 workspace 會進 Nix store，不可接受。
+查證 oikos 現況：task 是 firecracker microvm（erofs store、無網路），workspace 由 Nix derivation 固定 staging，輸出走 `/oikos-out` volume；**沒有 secret 注入機制**——私鑰若放進 workspace 會進 Nix store，不可接受。oikos 端待補的最小變更：task 支援 optional read-only secret volume（宿主 secret 目錄以 root 擁有 0600 掛入 `/run/secrets`）。
 
-我方已落地：`tasks/sign.nix`（task 定義：guest 內以 `/run/secrets/signing.key` 簽名、sig 複製到 `/oikos-out`；command 先檢查 guest 內有 ssh-keygen，缺則 exit 127）、`sign-via-oikos.nu`（宿主 staging＋runner 呼叫＋驗簽，runner 不存在時明確拒絕）。guest 簽名需要 ssh-keygen 可用——oikos erofs store 是否含 openssh 未確認，VM 端尚未實跑（誠實標示）。宿主預設簽名是 ssh-keygen（先刪舊 `.sig` 再簽，見 threat-model）。
-
-oikos 端待補的最小變更：task 支援 optional read-only secret volume（宿主 secret 目錄以 root 擁有 0600 掛入 `/run/secrets`）。本機非 NixOS 宿主、runner 未安裝，故 VM 端到端尚未實跑。
+原放的 `tasks/sign.nix` 與 `sign-via-oikos.nu` 腳手架從未跑通（runner 不存在、且引用已刪除的 SHA3SUMS），2026-12-25 審計後自倉庫移除；待 oikos 補上 secret volume 後，再在實驗分支重建。現行預設簽名是宿主 ssh-keygen（先刪舊 `.sig` 再簽，見 threat-model）。
 
 ## 已完成（本輪）
 

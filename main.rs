@@ -11,7 +11,7 @@ const MAX_INPUT: usize = 256 * 1024;
 const MAX_LINES: usize = 10_000;
 const CSS: &str = "body{background:#e8e3d3;color:#14201c;font-family:Georgia,'Times New Roman',serif;margin:0}main{max-width:600px;margin:0 auto;padding:24px 16px 48px}h1{font-size:22px;letter-spacing:.04em;margin:0 0 8px}h2{font-size:17px;margin:28px 0 8px;color:#234034}h3{font-size:15px;margin:20px 0 6px}p,li{font-size:15px;line-height:1.7}a{color:#1d4e5e}a:visited{color:#5b3a6e}code,pre{font-family:'Courier New',monospace}pre{background:#14201c;color:#e8e3d3;padding:12px;overflow-x:auto;font-size:13px}blockquote{border-left:3px solid #6b5a2e;margin:16px 0;padding:4px 12px;color:#234034}.stamp{display:inline-block;border:1px solid #6b5a2e;color:#6b5a2e;padding:1px 6px;font-size:11px;letter-spacing:.15em}.meta{font-family:'Courier New',monospace;font-size:12px;color:#4a5a52}footer{border-top:3px double #6b5a2e;margin-top:40px;padding-top:12px;font-size:12px}@media print{body{background:#fff}main{max-width:none}}";
 
-const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/verify.html\n  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
+const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n  X-Frame-Options: DENY\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n\n/verify.html\n  ! Content-Security-Policy\n  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
 const MAX_ARTICLES: usize = 1000;
 
 const K: [u32; 64] = [
@@ -1879,7 +1879,7 @@ fn changelog_group(title: &str) -> Option<&'static str> {
 }
 
 fn changelog_cmd() -> ! {
-    let last_tag = git_out(&["describe", "--tags", "--abbrev=0"]);
+    let last_tag = git_out(&["describe", "--tags", "--abbrev=0", "HEAD^"]);
     let range = match last_tag.as_deref().filter(|t| !t.is_empty()) {
         Some(tag) => format!("{tag}..HEAD"),
         None => "HEAD".to_string(),
@@ -2649,6 +2649,30 @@ mod tests {
     }
 
     #[test]
+    fn headers_verify_block_detaches_global_csp() {
+        let verify_pos = HEADERS_TEXT.find("/verify.html").expect("verify block");
+        let verify_block = &HEADERS_TEXT[verify_pos..];
+        let detach = verify_block
+            .find("! Content-Security-Policy")
+            .expect("detach");
+        let csp = verify_block
+            .find("Content-Security-Policy:")
+            .expect("verify csp");
+        assert!(
+            detach < csp,
+            "verify CSP must detach the global CSP first (Workers joins duplicate headers)"
+        );
+        assert!(
+            HEADERS_TEXT.contains("X-Frame-Options: DENY"),
+            "global frame protection"
+        );
+        assert!(
+            HEADERS_TEXT.contains("Permissions-Policy:"),
+            "global permissions policy"
+        );
+    }
+
+    #[test]
     fn scanner_table() {
         let existing: HashSet<String> = [
             "index.html",
@@ -2835,6 +2859,7 @@ mod tests {
             "verifyall:",
             "repro-build:",
             "repro-compare:",
+            "workflow-lint:",
         ] {
             assert!(y.contains(job), "ci.yml missing job {job}");
         }
@@ -3112,7 +3137,127 @@ mod tests {
             },
             "not in EXPECTED",
         );
+        case(
+            &|dist: &Path| {
+                let css = std::fs::read_dir(dist)
+                    .unwrap()
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .find(|p| {
+                        p.file_name()
+                            .map(|n| n.to_string_lossy().starts_with("style."))
+                            .unwrap_or(false)
+                    })
+                    .unwrap();
+                let text = std::fs::read_to_string(&css).unwrap();
+                let bg_at = text.find("body{background:#").unwrap() + "body{background:#".len();
+                let paper: String = text[bg_at..bg_at + 6].to_string();
+                let ink_at = text.find(";color:#").unwrap() + ";color:#".len();
+                let tampered = format!("{}{}{}", &text[..ink_at], paper, &text[ink_at + 6..]);
+                std::fs::write(&css, tampered).unwrap();
+            },
+            "contrast below 4.5",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("_headers");
+                let mut text = std::fs::read_to_string(&p).unwrap();
+                text.push_str("\n/extra\n  X-Injected: 1\n");
+                std::fs::write(&p, text).unwrap();
+            },
+            "_headers does not match",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("MERKLE_ROOT");
+                let mut text = std::fs::read_to_string(&p).unwrap();
+                let first = text.chars().next().unwrap();
+                text.replace_range(..1, if first == '0' { "1" } else { "0" });
+                std::fs::write(&p, text).unwrap();
+            },
+            "MERKLE_ROOT does not match",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("SHA256SUMS");
+                let mut text = std::fs::read_to_string(&p).unwrap();
+                let first = text.chars().next().unwrap();
+                text.replace_range(..1, if first == '0' { "1" } else { "0" });
+                std::fs::write(&p, text).unwrap();
+            },
+            "SHA256SUMS does not match",
+        );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn scan_html_mutation_fuzz_invariants() {
+        use proptest::prop_assert;
+        use proptest::strategy::Strategy;
+        use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+        let existing: HashSet<String> = ["index.html", "a/sample.html", "style.0123456789ab.css"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let css = b"css-bytes".to_vec();
+        let base = "<html><head><title>t</title><link rel=\"stylesheet\" href=\"style.0123456789ab.css\"></head><body><p><a href=\"a/sample.html\">x</a></p></body></html>";
+        let charset: Vec<char> = "<>/=\"'-! abcscriptonh".chars().collect();
+        let strategy =
+            proptest::collection::vec((0u8..3, 0u32..4096, 0u8..128), 1..=3).prop_map(move |ops| {
+                let mut mutated: Vec<char> = base.chars().collect();
+                for (kind, pos_mod, ch) in ops {
+                    if mutated.is_empty() {
+                        break;
+                    }
+                    let pos = (pos_mod as usize) % mutated.len();
+                    let c = charset[(ch as usize) % charset.len()];
+                    match kind {
+                        0 => mutated[pos] = c,
+                        1 => mutated.insert(pos, c),
+                        _ => {
+                            mutated.remove(pos);
+                        }
+                    }
+                }
+                mutated.into_iter().collect::<String>()
+            });
+        let mut runner = TestRunner::new_with_rng(
+            Config::with_cases(2000),
+            TestRng::from_seed(RngAlgorithm::ChaCha, &[7u8; 32]),
+        );
+        match runner.run(&strategy, |text| {
+            let errs = scan_html(
+                "index.html",
+                &text,
+                &existing,
+                &Some("style.0123456789ab.css".to_string()),
+                Some(&css),
+            );
+            if errs.is_empty() {
+                let lower = text.to_lowercase();
+                prop_assert!(
+                    !lower.contains("<script"),
+                    "accepted page contains script: {text}"
+                );
+                prop_assert!(
+                    !text.contains("<!--"),
+                    "accepted page contains comment: {text}"
+                );
+                prop_assert!(
+                    !lower.contains("onclick"),
+                    "accepted page contains handler: {text}"
+                );
+                prop_assert!(
+                    !lower.contains("href=\"javascript:"),
+                    "accepted page contains javascript href: {text}"
+                );
+            }
+            Ok(())
+        }) {
+            Ok(()) => {}
+            Err(e) => panic!("scan_html mutation invariant failed: {e}"),
+        }
     }
 
     #[test]

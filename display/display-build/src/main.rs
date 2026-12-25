@@ -126,6 +126,270 @@ impl<'a> GlyphCache<'a> {
     }
 }
 
+struct BreakAtom {
+    text: String,
+    width: i32,
+    space_before: i32,
+}
+
+fn optimal_breaks(atoms: &[BreakAtom], max_w: i32) -> Vec<usize> {
+    let n = atoms.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let inf = i64::MAX / 4;
+    let mut dp = vec![inf; n + 1];
+    let mut prev = vec![usize::MAX; n + 1];
+    dp[n] = 0;
+    for i in (0..n).rev() {
+        let mut seg_w: i64 = 0;
+        for j in (i + 1)..=n {
+            let atom = &atoms[j - 1];
+            seg_w += atom.width as i64
+                + if j - 1 > i {
+                    atom.space_before as i64
+                } else {
+                    0
+                };
+            if seg_w > max_w as i64 && j > i + 1 {
+                break;
+            }
+            let slack = if j == n {
+                0
+            } else {
+                (max_w as i64 - seg_w).max(0)
+            };
+            let overflow = if seg_w > max_w as i64 {
+                (seg_w - max_w as i64) * (seg_w - max_w as i64) * 1024
+            } else {
+                0
+            };
+            let cost = slack * slack + overflow + if dp[j] >= inf { inf } else { dp[j] };
+            if cost < dp[i] {
+                dp[i] = cost;
+                prev[i] = j;
+            }
+            if seg_w >= max_w as i64 {
+                break;
+            }
+        }
+    }
+    let mut breaks = Vec::new();
+    let mut cur = 0usize;
+    while cur < n {
+        let nxt = if prev[cur] == usize::MAX {
+            n
+        } else {
+            prev[cur]
+        };
+        breaks.push(nxt);
+        cur = nxt;
+    }
+    breaks
+}
+
+fn is_cjk(c: char) -> bool {
+    let u = c as u32;
+    (0x2e80..=0x9fff).contains(&u)
+        || (0xf900..=0xfaff).contains(&u)
+        || (0xff00..=0xff60).contains(&u)
+}
+
+#[allow(clippy::items_after_test_module)]
+#[cfg(test)]
+mod tests {
+    fn atoms(pairs: &[(i32, i32)]) -> Vec<super::BreakAtom> {
+        pairs
+            .iter()
+            .map(|(w, sp)| super::BreakAtom {
+                text: String::new(),
+                width: *w,
+                space_before: *sp,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn optimal_breaks_beats_greedy_first_fit() {
+        let atoms = atoms(&[
+            (31, 0),
+            (31, 10),
+            (74, 10),
+            (39, 10),
+            (11, 10),
+            (35, 10),
+            (79, 10),
+        ]);
+        assert_eq!(super::optimal_breaks(&atoms, 100), vec![2, 3, 4, 6, 7]);
+    }
+
+    #[test]
+    fn optimal_breaks_mixed_space_widths() {
+        let atoms = atoms(&[(100, 0), (100, 50), (100, 0)]);
+        assert_eq!(super::optimal_breaks(&atoms, 220), vec![1, 3]);
+    }
+
+    #[test]
+    fn optimal_breaks_single_overflow_atom() {
+        let atoms = atoms(&[(2000, 0), (100, 10)]);
+        assert_eq!(super::optimal_breaks(&atoms, 1000), vec![1, 2]);
+    }
+
+    #[test]
+    fn pack_maxrects_no_overlap_within_width() {
+        let rects = vec![
+            super::Rect { w: 44, h: 33 },
+            super::Rect { w: 30, h: 34 },
+            super::Rect { w: 12, h: 35 },
+            super::Rect { w: 37, h: 21 },
+            super::Rect { w: 20, h: 22 },
+            super::Rect { w: 24, h: 35 },
+        ];
+        let (height, placed) = super::pack_maxrects(&rects, 128);
+        assert_eq!(placed.len(), rects.len());
+        for p in &placed {
+            assert!(p.x + p.w <= 128);
+            assert!(p.y + p.h <= height);
+        }
+        for a in 0..placed.len() {
+            for b in (a + 1)..placed.len() {
+                let (p, q) = (&placed[a], &placed[b]);
+                let overlap =
+                    p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+                assert!(!overlap, "rects {a} and {b} overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn pack_maxrects_permutation_invariant_height() {
+        let rects = vec![
+            super::Rect { w: 44, h: 33 },
+            super::Rect { w: 30, h: 34 },
+            super::Rect { w: 12, h: 35 },
+            super::Rect { w: 37, h: 21 },
+            super::Rect { w: 20, h: 22 },
+            super::Rect { w: 24, h: 35 },
+            super::Rect { w: 24, h: 35 },
+        ];
+        let forward = super::pack_maxrects(&rects, 128);
+        let mut reversed = rects.clone();
+        reversed.reverse();
+        let backward = super::pack_maxrects(&reversed, 128);
+        assert_eq!(forward.0, backward.0);
+        assert_eq!(forward.1.len(), rects.len());
+        assert_eq!(backward.1.len(), rects.len());
+    }
+
+    #[test]
+    fn pack_maxrects_deterministic() {
+        let rects = vec![
+            super::Rect { w: 10, h: 10 },
+            super::Rect { w: 20, h: 5 },
+            super::Rect { w: 5, h: 20 },
+        ];
+        let a = super::pack_maxrects(&rects, 64);
+        let b = super::pack_maxrects(&rects, 64);
+        assert_eq!(a, b);
+        assert_eq!(a.1.len(), 3);
+    }
+
+    #[test]
+    fn optimal_breaks_empty() {
+        assert!(super::optimal_breaks(&[], 1000).is_empty());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rect {
+    w: u32,
+    h: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Placed {
+    idx: usize,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+fn pack_maxrects(rects: &[Rect], width: u32) -> (u32, Vec<Placed>) {
+    let total_h: u32 = rects.iter().map(|r| r.h).sum();
+    let mut free: Vec<(u32, u32, u32, u32)> = vec![(0, 0, width, total_h.max(1))];
+    let mut order: Vec<usize> = (0..rects.len()).collect();
+    order.sort_by_key(|&i| {
+        let r = rects[i];
+        std::cmp::Reverse((r.w.max(r.h) * 1000 + r.w.min(r.h), r.w, r.h))
+    });
+    let mut placed: Vec<Placed> = Vec::new();
+    for idx in order {
+        let r = rects[idx];
+        if r.w == 0 || r.h == 0 || r.w > width {
+            continue;
+        }
+        let mut best: Option<(u32, usize)> = None;
+        for (fi, &(_fx, _fy, fw, fh)) in free.iter().enumerate() {
+            if r.w <= fw && r.h <= fh {
+                let leftover = fw * fh - r.w * r.h;
+                if best.is_none_or(|(b, _)| leftover < b) {
+                    best = Some((leftover, fi));
+                }
+            }
+        }
+        let Some((_, fi)) = best else {
+            continue;
+        };
+        let (fx, fy, _, _) = free[fi];
+        placed.push(Placed {
+            idx,
+            x: fx,
+            y: fy,
+            w: r.w,
+            h: r.h,
+        });
+        let used = (fx, fy, r.w, r.h);
+        let mut next_free: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for &(x, y, w, h) in &free {
+            if used.0 >= x + w || used.0 + used.2 <= x || used.1 >= y + h || used.1 + used.3 <= y {
+                next_free.push((x, y, w, h));
+                continue;
+            }
+            if used.0 > x {
+                next_free.push((x, y, used.0 - x, h));
+            }
+            if used.0 + used.2 < x + w {
+                next_free.push((used.0 + used.2, y, x + w - (used.0 + used.2), h));
+            }
+            if used.1 > y {
+                next_free.push((x, y, w, used.1 - y));
+            }
+            if used.1 + used.3 < y + h {
+                next_free.push((x, used.1 + used.3, w, y + h - (used.1 + used.3)));
+            }
+        }
+        let mut pruned: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for (i, a) in next_free.iter().enumerate() {
+            let contained = next_free.iter().enumerate().any(|(j, b)| {
+                i != j
+                    && a.0 >= b.0
+                    && a.1 >= b.1
+                    && a.0 + a.2 <= b.0 + b.2
+                    && a.1 + a.3 <= b.1 + b.3
+                    && (a != b || j < i)
+            });
+            if !contained && !pruned.contains(a) {
+                pruned.push(*a);
+            }
+        }
+        free = pruned;
+    }
+    let height = placed.iter().map(|p| p.y + p.h).max().unwrap_or(0);
+    placed.sort_by_key(|p| p.idx);
+    (height, placed)
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let input = args.get(1).map(|s| s.as_str()).unwrap_or("content/fox.txt");
@@ -165,7 +429,10 @@ fn main() {
     let serif_path = resolve_font("FONT_SERIF", &["Newsreader.ttf", "EBGaramond.ttf"]);
     let mono_path = resolve_font("FONT_MONO", &["Newsreader.ttf"]);
     let display_path = resolve_font("FONT_DISPLAY", &["Cinzel.ttf", "Newsreader.ttf"]);
-    let load_font = |path: &str| match fs::read(path).ok().and_then(|b| Font::from_bytes(b, FontSettings::default()).ok()) {
+    let load_font = |path: &str| match fs::read(path)
+        .ok()
+        .and_then(|b| Font::from_bytes(b, FontSettings::default()).ok())
+    {
         Some(f) => f,
         None => {
             eprintln!("refused: cannot load font {path}");
@@ -198,29 +465,71 @@ fn main() {
         if para.is_empty() {
             continue;
         }
-        let mut cur = String::new();
-        let mut cur_w = 0i32;
-        for word in para.split_whitespace() {
-            let ww = cache.word_width(0, word, 48.0);
-            let space = if cur.is_empty() {
-                0
+        let space_w = cache.advance(0, ' ', 48.0).ceil() as i32;
+        let mut break_atoms: Vec<BreakAtom> = Vec::new();
+        let mut cur_word = String::new();
+        let mut pending_space = false;
+        for ch in para.chars() {
+            if ch.is_whitespace() {
+                if !cur_word.is_empty() {
+                    let text = std::mem::take(&mut cur_word);
+                    let width = cache.word_width(0, &text, 48.0);
+                    break_atoms.push(BreakAtom {
+                        text,
+                        width,
+                        space_before: if pending_space { space_w } else { 0 },
+                    });
+                    pending_space = false;
+                }
+                pending_space = true;
+            } else if is_cjk(ch) {
+                if !cur_word.is_empty() {
+                    let text = std::mem::take(&mut cur_word);
+                    let width = cache.word_width(0, &text, 48.0);
+                    break_atoms.push(BreakAtom {
+                        text,
+                        width,
+                        space_before: if pending_space { space_w } else { 0 },
+                    });
+                    pending_space = false;
+                }
+                let text = ch.to_string();
+                let width = cache.word_width(0, &text, 48.0);
+                break_atoms.push(BreakAtom {
+                    text,
+                    width,
+                    space_before: if pending_space { space_w } else { 0 },
+                });
+                pending_space = false;
             } else {
-                cache.advance(0, ' ', 48.0).ceil() as i32
-            };
-            let limit = max_w;
-            if cur_w + space + ww > limit && !cur.is_empty() {
-                lines.push(std::mem::take(&mut cur));
-                cur_w = 0;
+                cur_word.push(ch);
             }
-            if !cur.is_empty() {
-                cur.push(' ');
-                cur_w += space;
-            }
-            cur.push_str(word);
-            cur_w += ww;
         }
-        if !cur.is_empty() {
-            lines.push(cur);
+        if !cur_word.is_empty() {
+            let text = std::mem::take(&mut cur_word);
+            let width = cache.word_width(0, &text, 48.0);
+            break_atoms.push(BreakAtom {
+                text,
+                width,
+                space_before: if pending_space { space_w } else { 0 },
+            });
+        }
+        if break_atoms.is_empty() {
+            continue;
+        }
+        break_atoms[0].space_before = 0;
+        let breaks = optimal_breaks(&break_atoms, max_w);
+        let mut start = 0usize;
+        for end in breaks {
+            let mut line = String::new();
+            for (k, atom) in break_atoms[start..end].iter().enumerate() {
+                if k > 0 && atom.space_before > 0 {
+                    line.push(' ');
+                }
+                line.push_str(&atom.text);
+            }
+            lines.push(line);
+            start = end;
         }
         lines.push(String::new());
     }
@@ -278,14 +587,25 @@ fn main() {
     fs::create_dir_all(out).unwrap();
     fs::write(out.join("page.rle"), &rle).unwrap();
     fs::write(out.join("palette.bin"), &pal).unwrap();
+    let atlas_rects: Vec<Rect> = cache
+        .cache
+        .values()
+        .map(|(m, _)| Rect {
+            w: u32::try_from(m.width).unwrap_or(0),
+            h: u32::try_from(m.height).unwrap_or(0),
+        })
+        .filter(|r| r.w > 0 && r.h > 0)
+        .collect();
+    let (packed_h, _packed) = pack_maxrects(&atlas_rects, 256);
     let stats = format!(
-        "page {}x{} indexed={} rle={} unique_chars={} atlas_bytes={} lines={}\n",
+        "page {}x{} indexed={} rle={} unique_chars={} atlas_bytes={} packed_h={} lines={}\n",
         W,
         h,
         fb_data.len(),
         rle.len(),
         unique.len(),
         cache.atlas_bytes,
+        packed_h,
         lines.len()
     );
     fs::write(out.join("stats.txt"), &stats).unwrap();

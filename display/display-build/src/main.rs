@@ -235,9 +235,158 @@ mod tests {
     }
 
     #[test]
+    fn pack_maxrects_no_overlap_within_width() {
+        let rects = vec![
+            super::Rect { w: 44, h: 33 },
+            super::Rect { w: 30, h: 34 },
+            super::Rect { w: 12, h: 35 },
+            super::Rect { w: 37, h: 21 },
+            super::Rect { w: 20, h: 22 },
+            super::Rect { w: 24, h: 35 },
+        ];
+        let (height, placed) = super::pack_maxrects(&rects, 128);
+        assert_eq!(placed.len(), rects.len());
+        for p in &placed {
+            assert!(p.x + p.w <= 128);
+            assert!(p.y + p.h <= height);
+        }
+        for a in 0..placed.len() {
+            for b in (a + 1)..placed.len() {
+                let (p, q) = (&placed[a], &placed[b]);
+                let overlap =
+                    p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+                assert!(!overlap, "rects {a} and {b} overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn pack_maxrects_permutation_invariant_height() {
+        let rects = vec![
+            super::Rect { w: 44, h: 33 },
+            super::Rect { w: 30, h: 34 },
+            super::Rect { w: 12, h: 35 },
+            super::Rect { w: 37, h: 21 },
+            super::Rect { w: 20, h: 22 },
+            super::Rect { w: 24, h: 35 },
+            super::Rect { w: 24, h: 35 },
+        ];
+        let forward = super::pack_maxrects(&rects, 128);
+        let mut reversed = rects.clone();
+        reversed.reverse();
+        let backward = super::pack_maxrects(&reversed, 128);
+        assert_eq!(forward.0, backward.0);
+        assert_eq!(forward.1.len(), rects.len());
+        assert_eq!(backward.1.len(), rects.len());
+    }
+
+    #[test]
+    fn pack_maxrects_deterministic() {
+        let rects = vec![
+            super::Rect { w: 10, h: 10 },
+            super::Rect { w: 20, h: 5 },
+            super::Rect { w: 5, h: 20 },
+        ];
+        let a = super::pack_maxrects(&rects, 64);
+        let b = super::pack_maxrects(&rects, 64);
+        assert_eq!(a, b);
+        assert_eq!(a.1.len(), 3);
+    }
+
+    #[test]
     fn optimal_breaks_empty() {
         assert!(super::optimal_breaks(&[], 1000).is_empty());
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rect {
+    w: u32,
+    h: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Placed {
+    idx: usize,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+fn pack_maxrects(rects: &[Rect], width: u32) -> (u32, Vec<Placed>) {
+    let total_h: u32 = rects.iter().map(|r| r.h).sum();
+    let mut free: Vec<(u32, u32, u32, u32)> = vec![(0, 0, width, total_h.max(1))];
+    let mut order: Vec<usize> = (0..rects.len()).collect();
+    order.sort_by_key(|&i| {
+        let r = rects[i];
+        std::cmp::Reverse((r.w.max(r.h) * 1000 + r.w.min(r.h), r.w, r.h))
+    });
+    let mut placed: Vec<Placed> = Vec::new();
+    for idx in order {
+        let r = rects[idx];
+        if r.w == 0 || r.h == 0 || r.w > width {
+            continue;
+        }
+        let mut best: Option<(u32, usize)> = None;
+        for (fi, &(_fx, _fy, fw, fh)) in free.iter().enumerate() {
+            if r.w <= fw && r.h <= fh {
+                let leftover = fw * fh - r.w * r.h;
+                if best.map_or(true, |(b, _)| leftover < b) {
+                    best = Some((leftover, fi));
+                }
+            }
+        }
+        let Some((_, fi)) = best else {
+            continue;
+        };
+        let (fx, fy, _, _) = free[fi];
+        placed.push(Placed {
+            idx,
+            x: fx,
+            y: fy,
+            w: r.w,
+            h: r.h,
+        });
+        let used = (fx, fy, r.w, r.h);
+        let mut next_free: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for &(x, y, w, h) in &free {
+            if used.0 >= x + w || used.0 + used.2 <= x || used.1 >= y + h || used.1 + used.3 <= y {
+                next_free.push((x, y, w, h));
+                continue;
+            }
+            if used.0 > x {
+                next_free.push((x, y, used.0 - x, h));
+            }
+            if used.0 + used.2 < x + w {
+                next_free.push((used.0 + used.2, y, x + w - (used.0 + used.2), h));
+            }
+            if used.1 > y {
+                next_free.push((x, y, w, used.1 - y));
+            }
+            if used.1 + used.3 < y + h {
+                next_free.push((x, used.1 + used.3, w, y + h - (used.1 + used.3)));
+            }
+        }
+        let mut pruned: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for (i, a) in next_free.iter().enumerate() {
+            let contained = next_free.iter().enumerate().any(|(j, b)| {
+                i != j
+                    && a.0 >= b.0
+                    && a.1 >= b.1
+                    && a.0 + a.2 <= b.0 + b.2
+                    && a.1 + a.3 <= b.1 + b.3
+                    && (a != b || j < i)
+            });
+            if !contained && !pruned.contains(a) {
+                pruned.push(*a);
+            }
+        }
+        free = pruned;
+    }
+    let height = placed.iter().map(|p| p.y + p.h).max().unwrap_or(0);
+    placed.sort_by_key(|p| p.idx);
+    (height, placed)
 }
 
 fn main() {
@@ -428,14 +577,25 @@ fn main() {
     fs::create_dir_all(out).unwrap();
     fs::write(out.join("page.rle"), &rle).unwrap();
     fs::write(out.join("palette.bin"), &pal).unwrap();
+    let atlas_rects: Vec<Rect> = cache
+        .cache
+        .values()
+        .map(|(m, _)| Rect {
+            w: u32::try_from(m.width).unwrap_or(0),
+            h: u32::try_from(m.height).unwrap_or(0),
+        })
+        .filter(|r| r.w > 0 && r.h > 0)
+        .collect();
+    let (packed_h, _packed) = pack_maxrects(&atlas_rects, 256);
     let stats = format!(
-        "page {}x{} indexed={} rle={} unique_chars={} atlas_bytes={} lines={}\n",
+        "page {}x{} indexed={} rle={} unique_chars={} atlas_bytes={} packed_h={} lines={}\n",
         W,
         h,
         fb_data.len(),
         rle.len(),
         unique.len(),
         cache.atlas_bytes,
+        packed_h,
         lines.len()
     );
     fs::write(out.join("stats.txt"), &stats).unwrap();

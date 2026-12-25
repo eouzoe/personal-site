@@ -465,50 +465,59 @@ fn main() {
         if para.is_empty() {
             continue;
         }
-        let mut atoms: Vec<String> = Vec::new();
-        let mut spaces: Vec<i32> = Vec::new();
         let space_w = cache.advance(0, ' ', 48.0).ceil() as i32;
+        let mut break_atoms: Vec<BreakAtom> = Vec::new();
         let mut cur_word = String::new();
         let mut pending_space = false;
-        let flush = |atoms: &mut Vec<String>,
-                     spaces: &mut Vec<i32>,
-                     cur_word: &mut String,
-                     pending: &mut bool| {
-            if !cur_word.is_empty() {
-                atoms.push(std::mem::take(cur_word));
-                spaces.push(if *pending { space_w } else { 0 });
-                *pending = false;
-            }
-        };
         for ch in para.chars() {
             if ch.is_whitespace() {
-                flush(&mut atoms, &mut spaces, &mut cur_word, &mut pending_space);
+                if !cur_word.is_empty() {
+                    let text = std::mem::take(&mut cur_word);
+                    let width = cache.word_width(0, &text, 48.0);
+                    break_atoms.push(BreakAtom {
+                        text,
+                        width,
+                        space_before: if pending_space { space_w } else { 0 },
+                    });
+                    pending_space = false;
+                }
                 pending_space = true;
             } else if is_cjk(ch) {
-                flush(&mut atoms, &mut spaces, &mut cur_word, &mut pending_space);
-                atoms.push(ch.to_string());
-                spaces.push(if pending_space { space_w } else { 0 });
+                if !cur_word.is_empty() {
+                    let text = std::mem::take(&mut cur_word);
+                    let width = cache.word_width(0, &text, 48.0);
+                    break_atoms.push(BreakAtom {
+                        text,
+                        width,
+                        space_before: if pending_space { space_w } else { 0 },
+                    });
+                    pending_space = false;
+                }
+                let text = ch.to_string();
+                let width = cache.word_width(0, &text, 48.0);
+                break_atoms.push(BreakAtom {
+                    text,
+                    width,
+                    space_before: if pending_space { space_w } else { 0 },
+                });
                 pending_space = false;
             } else {
                 cur_word.push(ch);
             }
         }
-        flush(&mut atoms, &mut spaces, &mut cur_word, &mut pending_space);
-        if atoms.is_empty() {
+        if !cur_word.is_empty() {
+            let text = std::mem::take(&mut cur_word);
+            let width = cache.word_width(0, &text, 48.0);
+            break_atoms.push(BreakAtom {
+                text,
+                width,
+                space_before: if pending_space { space_w } else { 0 },
+            });
+        }
+        if break_atoms.is_empty() {
             continue;
         }
-        if !spaces.is_empty() {
-            spaces[0] = 0;
-        }
-        let break_atoms: Vec<BreakAtom> = atoms
-            .iter()
-            .zip(spaces.iter())
-            .map(|(text, space_before)| BreakAtom {
-                text: text.clone(),
-                width: cache.word_width(0, text, 48.0),
-                space_before: *space_before,
-            })
-            .collect();
+        break_atoms[0].space_before = 0;
         let breaks = optimal_breaks(&break_atoms, max_w);
         let mut start = 0usize;
         for end in breaks {

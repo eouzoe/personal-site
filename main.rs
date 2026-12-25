@@ -3137,7 +3137,124 @@ mod tests {
             },
             "not in EXPECTED",
         );
+        case(
+            &|dist: &Path| {
+                let css = std::fs::read_dir(dist)
+                    .unwrap()
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .find(|p| {
+                        p.file_name()
+                            .map(|n| n.to_string_lossy().starts_with("style."))
+                            .unwrap_or(false)
+                    })
+                    .unwrap();
+                let text = std::fs::read_to_string(&css).unwrap();
+                let bg_at = text.find("body{background:#").unwrap() + "body{background:#".len();
+                let paper: String = text[bg_at..bg_at + 6].to_string();
+                let ink_at = text.find(";color:#").unwrap() + ";color:#".len();
+                let tampered = format!("{}{}{}", &text[..ink_at], paper, &text[ink_at + 6..]);
+                std::fs::write(&css, tampered).unwrap();
+            },
+            "contrast below 4.5",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("_headers");
+                let mut text = std::fs::read_to_string(&p).unwrap();
+                text.push_str("\n/extra\n  X-Injected: 1\n");
+                std::fs::write(&p, text).unwrap();
+            },
+            "_headers does not match",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("MERKLE_ROOT");
+                let mut text = std::fs::read_to_string(&p).unwrap();
+                let first = text.chars().next().unwrap();
+                text.replace_range(..1, if first == '0' { "1" } else { "0" });
+                std::fs::write(&p, text).unwrap();
+            },
+            "MERKLE_ROOT does not match",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("SHA256SUMS");
+                let mut text = std::fs::read_to_string(&p).unwrap();
+                let first = text.chars().next().unwrap();
+                text.replace_range(..1, if first == '0' { "1" } else { "0" });
+                std::fs::write(&p, text).unwrap();
+            },
+            "SHA256SUMS does not match",
+        );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn scan_html_mutation_fuzz_invariants() {
+        let existing: HashSet<String> = ["index.html", "a/sample.html", "style.0123456789ab.css"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let css = b"css-bytes".to_vec();
+        let base = "<html><head><title>t</title><link rel=\"stylesheet\" href=\"style.0123456789ab.css\"></head><body><p><a href=\"a/sample.html\">x</a></p></body></html>";
+        let charset: Vec<char> = "<>/=\"'-! abcscriptonh".chars().collect();
+        let mut state: u64 = 0x9e3779b97f4a7c15;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..2000 {
+            let mut mutated: Vec<char> = base.chars().collect();
+            let n_mut = 1 + (next() % 3) as usize;
+            for _ in 0..n_mut {
+                if mutated.is_empty() {
+                    break;
+                }
+                let pos = (next() as usize) % mutated.len();
+                match next() % 3 {
+                    0 => {
+                        mutated[pos] = charset[(next() as usize) % charset.len()];
+                    }
+                    1 => {
+                        mutated.insert(pos, charset[(next() as usize) % charset.len()]);
+                    }
+                    _ => {
+                        mutated.remove(pos);
+                    }
+                }
+            }
+            let text: String = mutated.into_iter().collect();
+            let errs = scan_html(
+                "index.html",
+                &text,
+                &existing,
+                &Some("style.0123456789ab.css".to_string()),
+                Some(&css),
+            );
+            if errs.is_empty() {
+                let lower = text.to_lowercase();
+                assert!(
+                    !lower.contains("<script"),
+                    "accepted page contains script: {text}"
+                );
+                assert!(
+                    !text.contains("<!--"),
+                    "accepted page contains comment: {text}"
+                );
+                assert!(
+                    !lower.contains("onclick"),
+                    "accepted page contains handler: {text}"
+                );
+                assert!(
+                    !lower.contains("href=\"javascript:"),
+                    "accepted page contains javascript href: {text}"
+                );
+            }
+        }
     }
 
     #[test]

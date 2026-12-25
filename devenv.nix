@@ -9,15 +9,15 @@ in
 
   tasks = {
     "site:build" = {
-      exec = "cargo build --release --offline";
+      exec = "cargo build --release";
       description = "Build the generator binary (release)";
     };
     "site:test" = {
-      exec = "cargo test --offline";
+      exec = "cargo test";
       description = "Unit + differential tests";
     };
     "site:lint" = {
-      exec = "cargo clippy --offline --all-targets -- -D warnings && cargo fmt --check";
+      exec = "cargo clippy --all-targets -- -D warnings && cargo fmt --check";
       description = "Clippy and format gate";
     };
     "site:lean" = {

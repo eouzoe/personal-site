@@ -195,6 +195,7 @@ fn is_cjk(c: char) -> bool {
         || (0xff00..=0xff60).contains(&u)
 }
 
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     fn atoms(pairs: &[(i32, i32)]) -> Vec<super::BreakAtom> {
@@ -332,7 +333,7 @@ fn pack_maxrects(rects: &[Rect], width: u32) -> (u32, Vec<Placed>) {
         for (fi, &(_fx, _fy, fw, fh)) in free.iter().enumerate() {
             if r.w <= fw && r.h <= fh {
                 let leftover = fw * fh - r.w * r.h;
-                if best.map_or(true, |(b, _)| leftover < b) {
+                if best.is_none_or(|(b, _)| leftover < b) {
                     best = Some((leftover, fi));
                 }
             }

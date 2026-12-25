@@ -7,15 +7,14 @@ shared = (root / "formal" / "esc_char.rs").read_text()
 sig = "fn esc_char(c: char) -> &'static str {"
 assert shared.startswith(sig), "shared signature drifted"
 body = shared[len(sig):]
-arm_re = re.compile(r"""'(\\'|[^']*)' => "([^"]*)"|_ => "([^"]*)\"""")
+arm_re = re.compile(r"""c == '(\\'|[^']*)' \{\s*"([^"]*)\"""")
+else_re = re.compile(r"""else \{\s*"([^"]*)\"""")
 ensures_lines = []
-for line in shared.splitlines():
-    m = arm_re.search(line)
-    if m:
-        if m.group(3) is not None:
-            ensures_lines.append(f'            _ => out == "{m.group(3)}",')
-        else:
-            ensures_lines.append(f"            '{m.group(1)}' => out == \"{m.group(2)}\",")
+for m in arm_re.finditer(shared):
+    ensures_lines.append(f"            '{m.group(1)}' => out == \"{m.group(2)}\",")
+else_matches = else_re.findall(shared)
+assert len(else_matches) == 1, else_matches
+ensures_lines.append(f'            _ => out == "{else_matches[0]}",')
 assert len(ensures_lines) == 6, ensures_lines
 
 template = """use vstd::prelude::*;

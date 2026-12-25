@@ -1,10 +1,15 @@
 fn esc_char(c: char) -> &'static str {
-    match c {
-        '&' => "&amp;",
-        '<' => "&lt;",
-        '>' => "&gt;",
-        '"' => "&quot;",
-        '\'' => "&#39;",
-        _ => "",
+    if c == '&' {
+        "&amp;"
+    } else if c == '<' {
+        "&lt;"
+    } else if c == '>' {
+        "&gt;"
+    } else if c == '"' {
+        "&quot;"
+    } else if c == '\'' {
+        "&#39;"
+    } else {
+        ""
     }
 }

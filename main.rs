@@ -2325,7 +2325,7 @@ mod tests {
     fn verus_shadow_table_matches_shipped() {
         let shared = std::fs::read_to_string("formal/esc_char.rs").unwrap();
         let verify = std::fs::read_to_string("formal/verify.rs").unwrap();
-        let body = &shared[shared.find("    match c {").unwrap()..];
+        let body = &shared[shared.find('{').unwrap()..];
         assert!(
             verify.contains(body.trim_end()),
             "verify.rs esc_char body drifted from formal/esc_char.rs"

@@ -154,8 +154,8 @@ jobs:
             ~/.cargo/bin/kani
             ~/.cargo/bin/cargo-kani
             ~/.kani
-          key: kani-0.68.0-${{ runner.os }}
-      - run: test -x ~/.cargo/bin/cargo-kani || cargo install --locked kani-verifier --version 0.68.0; cargo kani setup
+          key: kani-0.69.0-${{ runner.os }}
+      - run: test -x ~/.cargo/bin/cargo-kani || cargo install --locked kani-verifier --version 0.69.0; cargo kani setup
       - run: timeout 600 cargo kani --harness esc_char_table_safe
       - run: timeout 600 cargo kani --harness slug_policy
   verifyall:
@@ -237,9 +237,9 @@ jobs:
             ~/.cargo/bin/kani
             ~/.cargo/bin/cargo-kani
             ~/.kani
-          key: kani-0.68.0-${{ runner.os }}
+          key: kani-0.69.0-${{ runner.os }}
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
-      - run: rustup toolchain install nightly-2026-12-21 && (test -x ~/.cargo/bin/cargo-kani || cargo install --locked kani-verifier --version 0.68.0) && cargo kani setup
+      - run: rustup toolchain install nightly-2026-12-21 && (test -x ~/.cargo/bin/cargo-kani || cargo install --locked kani-verifier --version 0.69.0) && cargo kani setup
       - run: cargo build && ./target/debug/site claims
   repro-build:
     if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'

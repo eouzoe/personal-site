@@ -1,3 +1,3 @@
 allow_prefixes = [".github/", "content/", "display/", "docs/", "formal/", "npins/"]
-allow_files = [".gitignore", "CONTRIBUTING.md", "Cargo.lock", "Cargo.toml", "LICENSE", "README.md", "SECURITY.md", "allowed-signers", "claims.toml", "dev-shell.nix", "devenv.lock", "devenv.nix", "devenv.yaml", "guest-system.nix", "main.rs", "maintenance.toml", "pkgs.nix", "repo-files.toml", "rust-toolchain.toml", "security.txt", "site-package.nix", "verify-all", "vm-image.nix"]
+allow_files = [".gitignore", "CONTRIBUTING.md", "Cargo.lock", "Cargo.toml", "LICENSE", "README.md", "SECURITY.md", "allowed-signers", "claims.toml", "dev-shell.nix", "devenv.lock", "devenv.nix", "devenv.yaml", "guest-system.nix", "main.rs", "maintenance.toml", "pkgs.nix", "repo-files.toml", "rust-toolchain.toml", "security.txt", "site-package.nix", "verify-all", "verify-deploy.py", "vm-image.nix"]
 deny = ["AGENTS.md", "alchemy.run.ts", "build-dist.nu"]

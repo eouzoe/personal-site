@@ -3979,6 +3979,38 @@ mod tests {
 
     #[test]
     #[cfg(not(miri))]
+    fn signer_pubkey_hex_vectors() {
+        let line = "site-maintainer namespaces=\"site\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n";
+        assert_eq!(
+            signer_pubkey_hex(line).as_deref(),
+            Some("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+        );
+        assert_eq!(signer_pubkey_hex("only two fields\n"), None);
+        assert_eq!(signer_pubkey_hex("a b c AAA=\n"), None);
+        let real = std::fs::read_to_string("allowed-signers").unwrap();
+        assert_eq!(
+            signer_pubkey_hex(&real).as_deref(),
+            Some("e20530b6b032fe9c6fd88bb82e3537f3647c87dc26109827be89c7803364194d")
+        );
+    }
+
+    #[test]
+    fn civil_from_days_exact_values() {
+        for (days, expect) in [
+            (-25567, (1900, 1, 1)),
+            (-1, (1969, 12, 31)),
+            (0, (1970, 1, 1)),
+            (11016, (2000, 2, 29)),
+            (19782, (2024, 2, 29)),
+            (24855, (2038, 1, 19)),
+            (47541, (2100, 3, 1)),
+        ] {
+            assert_eq!(civil_from_days(days), expect, "days={days}");
+        }
+    }
+
+    #[test]
+    #[cfg(not(miri))]
     fn today_format_and_civil_known_dates() {
         let t = today_yyyy_mm_dd();
         assert_eq!(t.len(), 10);

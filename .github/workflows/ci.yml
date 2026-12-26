@@ -231,6 +231,17 @@ jobs:
       - run: curl --proto '=https' --tlsv1.2 -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh -o /tmp/elan-init.sh && sha256sum -c <<< 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  /tmp/elan-init.sh' && sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.37.1
       - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked kani-verifier --version 0.69.0 && cargo kani setup
       - run: cargo build && ./target/debug/site claimcheck
+  fuzz:
+    if: github.ref_name == 'nightly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c141273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked cargo-fuzz --version 0.13.2
+      - run: cd fuzz && cargo fuzz run md-scan -- -max_total_time=600 -rss_limit_mb=2048
   repro-build:
     if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     strategy:

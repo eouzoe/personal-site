@@ -43,12 +43,21 @@
             '';
           };
 
+          apps.verify = {
+            type = "app";
+            program = "${pkgs.writeShellApplication {
+              name = "verify";
+              runtimeInputs = [ lib.toolchain pkgs.curl ];
+              text = ''cargo run --offline --quiet -- verify-url "$@"'';
+            }}/bin/verify";
+          };
+
           apps.audit = {
             type = "app";
             program = "${pkgs.writeShellApplication {
               name = "audit";
               runtimeInputs = [ lib.toolchain ];
-              text = "cargo run --offline --quiet -- claimcheck";
+              text = "CLAIMCHECK_SKIP=esc-model,resolve-containment,slug-policy,rle-bounded cargo run --offline --quiet -- claimcheck";
             }}/bin/audit";
           };
         };

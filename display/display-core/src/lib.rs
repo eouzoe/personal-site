@@ -13,7 +13,7 @@ pub struct Pixmap<'a> {
 
 impl<'a> Pixmap<'a> {
     pub fn new(w: usize, h: usize, data: &'a mut [u8]) -> Self {
-        assert!(data.len() >= w * h);
+        assert!(w.checked_mul(h).is_some_and(|need| data.len() >= need));
         Pixmap {
             w,
             h,
@@ -37,8 +37,12 @@ impl<'a> Pixmap<'a> {
                 if mask[row * mw + col] <= threshold {
                     continue;
                 }
-                let px = dx + col as i32;
-                let py = dy + row as i32;
+                let Some(px) = dx.checked_add(col as i32) else {
+                    continue;
+                };
+                let Some(py) = dy.checked_add(row as i32) else {
+                    continue;
+                };
                 if px < 0 || py < 0 || px as usize >= self.w || py as usize >= self.h {
                     continue;
                 }
@@ -78,8 +82,12 @@ impl<'a> Pixmap<'a> {
                 } else {
                     continue;
                 };
-                let px = dx + col as i32;
-                let py = dy + row as i32;
+                let Some(px) = dx.checked_add(col as i32) else {
+                    continue;
+                };
+                let Some(py) = dy.checked_add(row as i32) else {
+                    continue;
+                };
                 if px < 0 || py < 0 || px as usize >= self.w || py as usize >= self.h {
                     continue;
                 }
@@ -93,8 +101,12 @@ pub fn rotate_palette(palette: &mut [u8], start_entry: usize, count: usize) {
     if count < 2 {
         return;
     }
-    let base = start_entry * 3;
-    let end = (start_entry + count) * 3;
+    let Some(base) = start_entry.checked_mul(3) else {
+        return;
+    };
+    let Some(end) = start_entry.checked_add(count).and_then(|e| e.checked_mul(3)) else {
+        return;
+    };
     if end > palette.len() {
         return;
     }
@@ -117,7 +129,10 @@ pub fn rle_decode_into(src: &[u8], dst: &mut [u8]) -> usize {
             let n = (header as usize).min(dst.len() - di).min(src.len() - si);
             dst[di..di + n].copy_from_slice(&src[si..si + n]);
             di += n;
-            si += header as usize;
+            si += n;
+            if n < header as usize {
+                break;
+            }
         } else {
             if si >= src.len() {
                 break;

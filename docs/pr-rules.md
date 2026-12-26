@@ -26,9 +26,9 @@
 
 ## 流程
 
-本機（`prcheck`＋相關測試）→ 推送 `pr/<slug>` → CI（prcheck → fast/native/formal/display/kani → verifyall）→ 合併 `dev` → nightly 定版 → canary 全量 → `main` 人工審核（changelog、tag、破壞性變更）。
+本機（`prcheck`＋相關測試）→ 推送 `pr/<slug>` → CI（prcheck → fast/native/formal/display/kani）→ 合併 `dev` → nightly 定版 → canary 全量 → `main` 人工審核（changelog、tag、破壞性變更）。
 
-CI 的 `verifyall` job 與本機跑的是同一支 `./verify-all`，本機先跑過的項目在 CI 重跑只是確認環境一致，不重複設計。
+本機驗證跑的命令與 CI 相同（定義唯一定義在 ci.yml 與 claims.toml），本機先跑過的項目在 CI 重跑只是確認環境一致，不重複設計。
 
 ## 單寫入模型（刻意不做的事）
 

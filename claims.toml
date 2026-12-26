@@ -12,7 +12,7 @@ level = 3
 kind = "proof"
 cmd = "~/.elan/bin/lean formal/spec.lean"
 expires = "2027-12-31"
-residual = "Lean proves the model; shipped esc bound by differential vectors"
+residual = "Lean proves the model; shipped esc bound by differential vectors and Verus esc_char_checked == generated spec"
 
 [[claim]]
 id = "url-policy"

@@ -716,6 +716,10 @@ const VERIFY_TEMPLATE: &str = r#"<!DOCTYPE html>
 <h1>本頁驗證</h1>
 <p>此頁是全站唯一含 WASM 的頁面。其餘頁面零 JS。</p>
 <p id="r">驗證中…</p>
+<details>
+<summary>手動驗證（ssh-keygen）</summary>
+<p>下載 dist 後在本頁同目錄執行：<code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s SHA256SUMS.sig &lt; SHA256SUMS</code> 與 <code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s MERKLE_ROOT.sig &lt; MERKLE_ROOT</code>，皆應回報 Good signature。MANIFEST.json 的 generation 為單調序號，prev 鏈結前一版；部署端應拒絕 generation 小於最新標籤的版本。</p>
+</details>
 <script type="module">
 import init, { verify_page_anchored } from "./verify-pkg/verify_wasm.js";
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -737,8 +741,13 @@ try {
   const signed = new Uint8Array(blob); let off = 0;
   for (const part of parts) { signed.set(part, off); off += part.length; }
   const ok = verify_page_anchored(html, proof, root, hex(signed), hex(sigBlob.slice(-64)));
+  let genText = "generation 未取得";
+  try {
+    const manifest = JSON.parse(await (await fetch("MANIFEST.json")).text());
+    genText = "generation=" + manifest.generation + " commit=" + manifest.source_commit;
+  } catch (e) {}
   out.textContent = ok
-    ? "本頁已被簽章根涵蓋，且由你的瀏覽器本地驗證（Ed25519 簽章與 Merkle proof 皆通過，公鑰釘選於 WASM 內）。"
+    ? "本頁已被簽章根涵蓋，且由你的瀏覽器本地驗證（Ed25519 簽章與 Merkle proof 皆通過，公鑰釘選於 WASM 內）。" + genText
     : "驗證失敗：簽章或 proof 未通過。";
 } catch (e) {
   out.textContent = "驗證錯誤：" + (e && e.stack ? e.stack : e);
@@ -790,6 +799,133 @@ fn page(
         esc(title),
         esc(&slug.to_uppercase())
     )
+}
+
+fn signer_pubkey_hex(signers_text: &str) -> Option<String> {
+    fn val(c: u8) -> u32 {
+        match c {
+            b'A'..=b'Z' => (c - b'A') as u32,
+            b'a'..=b'z' => (c - b'a' + 26) as u32,
+            b'0'..=b'9' => (c - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => 0,
+        }
+    }
+    let blob_b64 = signers_text.split_whitespace().nth(3)?;
+    let b = blob_b64.as_bytes();
+    let mut blob: Vec<u8> = Vec::new();
+    for chunk in b.chunks(4) {
+        let mut acc = 0u32;
+        for &c in chunk {
+            acc = (acc << 6) | val(c);
+        }
+        acc <<= 6 * (4 - chunk.len());
+        let nbytes = chunk.iter().filter(|&&c| c != b'=').count() * 6 / 8;
+        for i in 0..nbytes {
+            blob.push((acc >> (16 - 8 * (i as u32))) as u8);
+        }
+    }
+    if blob.len() < 32 {
+        return None;
+    }
+    Some(hex(&blob[blob.len() - 32..]))
+}
+
+fn manifest_base(
+    generation: usize,
+    commit: &str,
+    toolchain: &str,
+    signer: &str,
+    prev: &str,
+) -> String {
+    format!(
+        "{{\"generation\":{generation},\"prev\":\"{prev}\",\"signer\":\"{signer}\",\"source_commit\":\"{commit}\",\"toolchain\":\"{toolchain}\"}}"
+    )
+}
+
+fn toolchain_of(text: &str) -> String {
+    text.lines()
+        .find_map(|l| l.strip_prefix("channel"))
+        .map(|v| {
+            v.trim()
+                .trim_start_matches('=')
+                .trim()
+                .trim_matches('"')
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn manifest_chain_upto(head: &str, root: &Path) -> Option<String> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+    let cur_toolchain = fs::read_to_string(root.join("rust-toolchain.toml"))
+        .map(|t| toolchain_of(&t))
+        .unwrap_or_default();
+    let cur_signer = fs::read_to_string(root.join("allowed-signers"))
+        .ok()
+        .or_else(|| fs::read_to_string("allowed-signers").ok())
+        .and_then(|t| signer_pubkey_hex(&t))
+        .unwrap_or_default();
+    let cache_key = format!("{head}:{cur_signer}:{cur_toolchain}");
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_head, body)) = guard.as_ref() {
+            if cached_head == &cache_key {
+                return Some(body.clone());
+            }
+        }
+    }
+    let list = git_out(&["rev-list", "--reverse", head])?;
+    let commits: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
+    if commits.is_empty() || commits.last() != Some(&head) {
+        return None;
+    }
+    let mut prev = "0".repeat(64);
+    let mut body = String::new();
+    for (i, commit) in commits.iter().enumerate() {
+        let toolchain = git_out(&["show", &format!("{commit}:rust-toolchain.toml")])
+            .map(|t| toolchain_of(&t))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| cur_toolchain.clone());
+        let signer = if *commit == head && !cur_signer.is_empty() {
+            cur_signer.clone()
+        } else {
+            git_out(&["show", &format!("{commit}:allowed-signers")])
+                .and_then(|t| signer_pubkey_hex(&t))
+                .unwrap_or_else(|| cur_signer.clone())
+        };
+        body = manifest_base(i + 1, commit, &toolchain, &signer, &prev);
+        body.push('\n');
+        prev = hex(&sha256(body.as_bytes()));
+    }
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((cache_key, body.clone()));
+    }
+    Some(body)
+}
+
+fn manifest_json(root: &Path) -> String {
+    let commit = git_out(&["rev-parse", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    if let Some(head) = commit.as_deref() {
+        if let Some(body) = manifest_chain_upto(head, root) {
+            return body;
+        }
+    }
+    let toolchain = fs::read_to_string(root.join("rust-toolchain.toml"))
+        .map(|t| toolchain_of(&t))
+        .unwrap_or_default();
+    let signer = fs::read_to_string(root.join("allowed-signers"))
+        .ok()
+        .or_else(|| fs::read_to_string("allowed-signers").ok())
+        .and_then(|t| signer_pubkey_hex(&t))
+        .unwrap_or_default();
+    let mut body = manifest_base(0, "null", &toolchain, &signer, &"0".repeat(64));
+    body.push('\n');
+    body
 }
 
 fn build(root: &Path) {
@@ -952,6 +1088,7 @@ fn build(root: &Path) {
         &dist.join("_headers"),
         HEADERS_TEXT.replace("__CSS_NAME__", &css_name).as_bytes(),
     );
+    w(&dist.join("MANIFEST.json"), manifest_json(root).as_bytes());
     let mut required_files: Vec<String> = vec![
         "MERKLE_ROOT".into(),
         "verify.html".into(),
@@ -959,6 +1096,7 @@ fn build(root: &Path) {
         "verify-pkg/verify_wasm.js".into(),
         "verify-pkg/verify_wasm_bg.wasm".into(),
         "index.html".into(),
+        "MANIFEST.json".into(),
         "_headers".into(),
         ".well-known/security.txt".into(),
         css_name.clone(),
@@ -985,7 +1123,7 @@ fn build(root: &Path) {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if rel == "MERKLE_ROOT" {
+        if rel == "MERKLE_ROOT" || rel == "MANIFEST.json" {
             continue;
         }
         let data = fs::read(f).unwrap_or_else(|e| fail(&format!("{}: {e}", f.display())));
@@ -1454,6 +1592,7 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
         "SHA256SUMS.sig",
         "MERKLE_ROOT",
         "MERKLE_ROOT.sig",
+        "MANIFEST.json",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -1474,6 +1613,53 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
         if !actual_rels.contains(&req) {
             errs.push(format!("{req}: missing from dist"));
         }
+    }
+    match fs::read_to_string(dist.join("MANIFEST.json")) {
+        Ok(manifest) => {
+            let field = |key: &str| -> String {
+                let pat = format!("\"{key}\":");
+                manifest
+                    .split(pat.as_str())
+                    .nth(1)
+                    .map(|rest| {
+                        rest.trim_start()
+                            .trim_start_matches('"')
+                            .split(['"', ',', '}'])
+                            .next()
+                            .unwrap_or("")
+                            .to_string()
+                    })
+                    .unwrap_or_default()
+            };
+            let generation: usize = field("generation").parse().unwrap_or(0);
+            let commit = field("source_commit");
+            if generation == 0 && commit != "null" {
+                errs.push("MANIFEST.json: bad generation".into());
+            }
+            if commit != "null"
+                && !(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                errs.push("MANIFEST.json: bad source_commit".into());
+            }
+            let dist_signers = fs::read_to_string(dist.join("allowed-signers"))
+                .ok()
+                .and_then(|t| signer_pubkey_hex(&t));
+            if dist_signers.is_none() || dist_signers.as_deref() != Some(field("signer").as_str()) {
+                errs.push("MANIFEST.json: signer does not match allowed-signers".into());
+            }
+            let prev = field("prev");
+            if prev.len() != 64 || !prev.bytes().all(|b| b.is_ascii_hexdigit()) {
+                errs.push("MANIFEST.json: bad prev hash".into());
+            }
+            if commit != "null" {
+                if let Some(head) = git_out(&["rev-parse", "HEAD"]).map(|s| s.trim().to_string()) {
+                    if head == commit && manifest_json(root) != manifest {
+                        errs.push("MANIFEST.json: chain mismatch".into());
+                    }
+                }
+            }
+        }
+        Err(_) => errs.push("MANIFEST.json missing".into()),
     }
 
     let mut expected: Vec<String> = Vec::new();
@@ -1514,6 +1700,7 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             || rel == "MERKLE_ROOT"
             || rel == "MERKLE_ROOT.sig"
             || rel == ".well-known/security.txt"
+            || rel == "MANIFEST.json"
             || rel == "verify.html"
             || rel == "allowed-signers"
             || rel == "verify-pkg/verify_wasm.js"
@@ -1557,7 +1744,11 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             for rel in &sorted_files {
                 if matches!(
                     rel.as_str(),
-                    "MERKLE_ROOT" | "MERKLE_ROOT.sig" | "SHA256SUMS" | "SHA256SUMS.sig"
+                    "MERKLE_ROOT"
+                        | "MERKLE_ROOT.sig"
+                        | "SHA256SUMS"
+                        | "SHA256SUMS.sig"
+                        | "MANIFEST.json"
                 ) {
                     continue;
                 }

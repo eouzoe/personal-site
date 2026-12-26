@@ -1,5 +1,6 @@
+{ system ? builtins.currentSystem }:
 let
-  lib = import ./pkgs.nix { };
+  lib = import ./pkgs.nix { inherit system; };
   inherit (lib) pkgs toolchain;
 in
 pkgs.stdenv.mkDerivation {

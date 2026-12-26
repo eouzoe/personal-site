@@ -100,16 +100,30 @@ pub fn verify_page(html: &str, proof: &str, root_hex: &str) -> bool {
     fold_proof(&leaf_of_html(html), proof, &root)
 }
 
+pub const PINNED_PUBKEY_HEX: &str =
+    "e20530b6b032fe9c6fd88bb82e3537f3647c87dc26109827be89c7803364194d";
+
 #[wasm_bindgen]
-pub fn verify_root(pubkey_hex: &str, root_hex: &str, sig_hex: &str) -> bool {
-    let (Some(pk), Some(root), Some(sig)) = (
-        hex_decode(pubkey_hex.trim()),
-        hex_decode(root_hex.trim()),
+pub fn verify_root(signed_hex: &str, sig_hex: &str) -> bool {
+    let (Some(pk), Some(signed), Some(sig)) = (
+        hex_decode(PINNED_PUBKEY_HEX),
+        hex_decode(signed_hex.trim()),
         hex_decode(sig_hex.trim()),
     ) else {
         return false;
     };
-    verify_root_signature(&pk, &root, &sig)
+    verify_root_signature(&pk, &signed, &sig)
+}
+
+#[wasm_bindgen]
+pub fn verify_page_anchored(
+    html: &str,
+    proof: &str,
+    root_hex: &str,
+    signed_hex: &str,
+    sig_hex: &str,
+) -> bool {
+    verify_root(signed_hex, sig_hex) && verify_page(html, proof, root_hex)
 }
 
 #[cfg(test)]
@@ -154,6 +168,13 @@ mod tests {
         for bad in [",", "R", "é00", ",,", "Rzz"] {
             assert!(!fold_proof(&leaf, bad, &leaf), "proof {bad:?}");
         }
+    }
+
+    #[test]
+    fn rfc_vector_rejected_under_pinned_key() {
+        let sig = "18d0b7f5338df220d1ec7c8e820a9f59afcb5dbd480d04842e5d3a8f139efd9b5ab4fe6ff283ab7667f4736530bf8ea25f189083283280c5acc05ac4a5fdc609";
+        let signed = "78";
+        assert!(!verify_root(signed, sig));
     }
 
     #[test]

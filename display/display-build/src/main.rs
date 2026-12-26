@@ -595,7 +595,12 @@ fn main() {
         })
         .filter(|r| r.w > 0 && r.h > 0)
         .collect();
-    let (packed_h, _packed) = pack_maxrects(&atlas_rects, 256);
+    let (packed_h, packed) = pack_maxrects(&atlas_rects, 256);
+    assert_eq!(
+        packed.len(),
+        atlas_rects.len(),
+        "atlas rects did not all pack"
+    );
     let stats = format!(
         "page {}x{} indexed={} rle={} unique_chars={} atlas_bytes={} packed_h={} lines={}\n",
         W,

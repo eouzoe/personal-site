@@ -1,4 +1,4 @@
-import init, { Runtime } from './pkg/display_runtime.js';
+import init, { Runtime } from 'display_runtime';
 const W = 1920, H = 1080;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -6,8 +6,13 @@ const hud = document.getElementById('hud');
 const img = new ImageData(W, H);
 let rt = null, pageH = 864, scroll = 0, lastScroll = -1, frames = 0, fps = 0, last = performance.now();
 
+const WASM_SHA384 = '__WASM_SHA384__';
 async function load() {
-  await init();
+  const wasmBytes = new Uint8Array(await (await fetch('./pkg/display_runtime_bg.wasm')).arrayBuffer());
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-384', wasmBytes));
+  const hex = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+  if (hex !== WASM_SHA384) { hud.textContent = 'wasm integrity mismatch'; return; }
+  await init({ module_or_path: wasmBytes });
   rt = new Runtime(W, H);
   const rle = new Uint8Array(await (await fetch('page.rle')).arrayBuffer());
   const pal = new Uint8Array(await (await fetch('palette.bin')).arrayBuffer());

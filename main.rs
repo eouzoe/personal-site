@@ -682,10 +682,33 @@ fn proof_span(html: &str) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-fn strip_proof(html: &str) -> String {
-    match proof_span(html) {
-        Some((a, b)) => format!("{}{}{}", &html[..a], "", &html[b..]),
+fn blank_meta(html: &str, marker: &str) -> String {
+    match html.find(marker) {
+        Some(pos) => {
+            let start = pos + marker.len();
+            match html[start..].find('"') {
+                Some(off) => format!("{}{}{}", &html[..start], "", &html[start + off..]),
+                None => html.to_string(),
+            }
+        }
         None => html.to_string(),
+    }
+}
+
+fn strip_proof(html: &str) -> String {
+    let a = blank_meta(html, "<meta name=\"merkle-proof\" content=\"");
+    let b = blank_meta(&a, "<meta name=\"merkle-root\" content=\"");
+    match b.find("root=") {
+        Some(pos) => {
+            let start = pos + "root=".len();
+            let end = b[start..]
+                .find(|c: char| !(c.is_ascii_hexdigit()))
+                .map(|o| start + o)
+                .unwrap_or(b.len());
+            let end = if end == start { start } else { end };
+            format!("{}root={}{}", &b[..pos], "", &b[end..])
+        }
+        None => b,
     }
 }
 
@@ -714,7 +737,7 @@ const VERIFY_TEMPLATE: &str = r#"<!DOCTYPE html>
 <body>
 <main>
 <h1>本頁驗證</h1>
-<p>此頁是全站唯一含 WASM 的頁面。其餘頁面零 JS。</p>
+<p>此頁是全站唯一含 WASM 的頁面。其餘頁面零 JS。本頁的 JS 與 WASM 由同源伺服器提供，不構成信任錨：伺服器被控制時可回傳偽造的驗證程式。信任錨在站外——repo 內的 verifier（`./site verify-url &lt;url&gt;` 或 `nix run .#verify -- &lt;url&gt;`，從 commit 取得程式碼）或離線 `ssh-keygen -Y verify`（見下方手動步驟）。</p>
 <p id="r">驗證中…</p>
 <details>
 <summary>手動驗證（ssh-keygen）</summary>
@@ -760,6 +783,25 @@ try {
 
 fn verify_page_html(proof: &str) -> String {
     VERIFY_TEMPLATE.replace("__PROOF__", proof)
+}
+
+fn proof_page_html(proof: &str, root_hex: &str, root: &Path) -> String {
+    let (generation, _, commit) = chain_state(root);
+    let claims_text = fs::read_to_string(root.join("claims.toml"))
+        .map(|t| parse_claims(&t))
+        .unwrap_or_default();
+    let mut items = String::new();
+    for c in &claims_text {
+        items.push_str(&format!(
+            "<li><strong>{}</strong>（evidence: {})：{}</li>",
+            esc(&c.id),
+            esc(&c.cmd),
+            esc(&c.residual)
+        ));
+    }
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"zh-Hant\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"merkle-proof\" content=\"{proof}\">\n<meta name=\"merkle-root\" content=\"{root_hex}\">\n<title>憑證</title>\n</head>\n<body>\n<main>\n<h1>憑證頁</h1>\n<p>generation={generation} commit={commit} root={root_hex}</p>\n<h2>宣稱登記</h2>\n<ul>{items}</ul>\n<h2>手動驗證</h2>\n<p><code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s SHA256SUMS.sig &lt; SHA256SUMS</code></p>\n<p><code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s MERKLE_ROOT.sig &lt; MERKLE_ROOT</code></p>\n<p>或離線執行 repo 內的 verifier：<code>./site verify-url &lt;url&gt;</code>。本頁不構成信任錨，信任錨是 repo commit 中的 verifier 原始碼與站外取得的 allowed-signers。</p>\n</main>\n</body>\n</html>\n"
+    )
 }
 
 fn page(
@@ -1049,6 +1091,10 @@ fn build(root: &Path) {
     );
     w(&dist.join(&css_name), CSS.as_bytes());
     w(&dist.join("verify.html"), verify_page_html("").as_bytes());
+    w(
+        &dist.join("proof.html"),
+        proof_page_html("", "", root).as_bytes(),
+    );
     let signers_src = {
         let primary = root.join("allowed-signers");
         if regular_file(&primary) {
@@ -1108,6 +1154,11 @@ fn build(root: &Path) {
     }
     fs::copy(&sec, wk.join("security.txt"))
         .unwrap_or_else(|e| fail(&format!("security.txt copy: {e}")));
+    let llms = root.join("llms.txt");
+    if regular_file(&llms) {
+        fs::copy(&llms, dist.join("llms.txt"))
+            .unwrap_or_else(|e| fail(&format!("llms.txt copy: {e}")));
+    }
     w(
         &dist.join("_headers"),
         HEADERS_TEXT.replace("__CSS_NAME__", &css_name).as_bytes(),
@@ -1116,6 +1167,8 @@ fn build(root: &Path) {
     let mut required_files: Vec<String> = vec![
         "MERKLE_ROOT".into(),
         "verify.html".into(),
+        "proof.html".into(),
+        "llms.txt".into(),
         "allowed-signers".into(),
         "verify-pkg/verify_wasm.js".into(),
         "verify-pkg/verify_wasm_bg.wasm".into(),
@@ -1194,6 +1247,12 @@ fn build(root: &Path) {
         w(
             &dist.join("verify.html"),
             verify_page_html(&proof).as_bytes(),
+        );
+        let pidx = leaf_rels.iter().position(|r| r == "proof.html").unwrap();
+        let pproof = merkle_proof(&levels, pidx);
+        w(
+            &dist.join("proof.html"),
+            proof_page_html(&pproof, &hex(&root_hash), root).as_bytes(),
         );
     }
     let mut files = Vec::new();
@@ -1722,6 +1781,8 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             || rel == ".well-known/security.txt"
             || rel == "MANIFEST.json"
             || rel == "verify.html"
+            || rel == "proof.html"
+            || rel == "llms.txt"
             || rel == "allowed-signers"
             || rel == "verify-pkg/verify_wasm.js"
             || rel == "verify-pkg/verify_wasm_bg.wasm"
@@ -2278,7 +2339,14 @@ fn parse_claims(text: &str) -> Vec<Claim> {
         .collect()
 }
 
-fn claimcheck_cmd() -> ! {
+fn claimcheck_cmd(args: &[String]) -> ! {
+    let json = args.iter().any(|a| a == "--json");
+    let skip: Vec<String> = env::var("CLAIMCHECK_SKIP")
+        .unwrap_or_default()
+        .split(',')
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty())
+        .collect();
     let text =
         fs::read_to_string("claims.toml").unwrap_or_else(|e| fail(&format!("claims.toml: {e}")));
     let claims = parse_claims(&text);
@@ -2286,7 +2354,16 @@ fn claimcheck_cmd() -> ! {
         fail("claims.toml: no claims parsed");
     }
     let mut all_ok = true;
+    let mut json_rows: Vec<String> = Vec::new();
     for c in &claims {
+        if skip.contains(&c.id) {
+            if json {
+                json_rows.push(format!("{{\"id\":\"{}\",\"result\":\"SKIP\"}}", c.id));
+            } else {
+                println!("{} SKIP", c.id);
+            }
+            continue;
+        }
         let mut parts = c.cmd.split_whitespace();
         let Some(prog) = parts.next() else {
             all_ok = false;
@@ -2299,22 +2376,223 @@ fn claimcheck_cmd() -> ! {
             },
             None => prog.to_string(),
         };
-        let status = Command::new(&prog_path).args(parts).status();
+        let status = if json {
+            Command::new(&prog_path)
+                .args(parts)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+        } else {
+            Command::new(&prog_path).args(parts).status()
+        };
         let code = status
             .as_ref()
             .map(|st| st.code().unwrap_or(-1))
             .unwrap_or(-2);
         let ok = code == c.expect;
         all_ok &= ok;
-        println!(
-            "{} {} exit={} expect={}",
-            c.id,
-            if ok { "PASS" } else { "FAIL" },
-            code,
-            c.expect
-        );
+        if json {
+            json_rows.push(format!(
+                "{{\"id\":\"{}\",\"result\":\"{}\",\"exit\":{},\"expect\":{}}}",
+                c.id,
+                if ok { "PASS" } else { "FAIL" },
+                code,
+                c.expect
+            ));
+        } else {
+            println!(
+                "{} {} exit={} expect={}",
+                c.id,
+                if ok { "PASS" } else { "FAIL" },
+                code,
+                c.expect
+            );
+        }
+    }
+    if json {
+        println!("[{}]", json_rows.join(","));
     }
     exit(if all_ok { 0 } else { 1 });
+}
+
+fn fetch_url(base: &str, path: &str) -> Option<Vec<u8>> {
+    let url = format!("{}{}", base.trim_end_matches('/'), path);
+    let out = Command::new("curl")
+        .args(["-fsSL", "--max-time", "30", &url])
+        .output()
+        .ok()?;
+    if out.status.success() {
+        Some(out.stdout)
+    } else {
+        None
+    }
+}
+
+fn verify_url_cmd(args: &[String]) -> ! {
+    let root = env::current_dir().unwrap();
+    let mut min_generation: usize = 0;
+    let mut url: Option<String> = None;
+    for a in args {
+        if let Some(v) = a.strip_prefix("--min-generation=") {
+            min_generation = v.parse().unwrap_or(0);
+        } else if url.is_none() {
+            url = Some(a.clone());
+        }
+    }
+    let Some(base) = url else {
+        fail("usage: site verify-url <url> [--min-generation=N]");
+    };
+    let fail_msg = |m: &str| -> ! {
+        eprintln!("verify-url FAIL: {m}");
+        exit(1);
+    };
+    let signers_local = fs::read_to_string(root.join("allowed-signers"))
+        .unwrap_or_else(|_| fail_msg("local allowed-signers missing (run from repo root)"));
+    let Some(principal) = signers_principal(&signers_local) else {
+        fail_msg("bad local allowed-signers");
+    };
+    let Some(keygen) = resolve_keygen() else {
+        fail_msg("ssh-keygen not found in trusted PATH");
+    };
+    let sums = fetch_url(&base, "/SHA256SUMS").unwrap_or_else(|| fail_msg("fetch SHA256SUMS"));
+    let root_file =
+        fetch_url(&base, "/MERKLE_ROOT").unwrap_or_else(|| fail_msg("fetch MERKLE_ROOT"));
+    let manifest_raw =
+        fetch_url(&base, "/MANIFEST.json").unwrap_or_else(|| fail_msg("fetch MANIFEST.json"));
+    let manifest = String::from_utf8_lossy(&manifest_raw).to_string();
+    let generation: usize = manifest
+        .split("\"generation\":")
+        .nth(1)
+        .and_then(|r| r.split([',', '}']).next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0);
+    if generation < min_generation {
+        fail_msg(&format!(
+            "generation {generation} < required {min_generation} (rollback)"
+        ));
+    }
+    let tmp = root.join(format!("target/verify-url-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    if fs::create_dir_all(&tmp).is_err() {
+        fail_msg("cannot create temp dir");
+    }
+    let cleanup = |tmp: &Path| {
+        let _ = fs::remove_dir_all(tmp);
+    };
+    fs::write(tmp.join("allowed-signers"), &signers_local).unwrap_or_else(|_| {
+        cleanup(&tmp);
+        fail_msg("write signers");
+    });
+    for name in ["SHA256SUMS", "MERKLE_ROOT"] {
+        let Some(sig) = fetch_url(&base, &format!("/{name}.sig")) else {
+            cleanup(&tmp);
+            fail_msg(&format!("fetch {name}.sig"));
+        };
+        let sig_path = tmp.join(format!("{name}.sig"));
+        fs::write(&sig_path, &sig).unwrap_or_else(|_| {
+            cleanup(&tmp);
+            fail_msg("write sig");
+        });
+        let data: &[u8] = if name == "SHA256SUMS" {
+            &sums
+        } else {
+            &root_file
+        };
+        use std::io::Write;
+        let mut child = match Command::new(&keygen)
+            .args([
+                "-Y",
+                "verify",
+                "-f",
+                tmp.join("allowed-signers").to_str().unwrap(),
+                "-I",
+                &principal,
+                "-n",
+                "site",
+                "-s",
+                sig_path.to_str().unwrap(),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => {
+                cleanup(&tmp);
+                fail_msg("spawn ssh-keygen");
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(data);
+        }
+        match child.wait() {
+            Ok(st) if st.success() => {}
+            _ => {
+                cleanup(&tmp);
+                fail_msg(&format!("{name} signature does not verify (local signers)"));
+            }
+        }
+    }
+    cleanup(&tmp);
+    let sums_text = String::from_utf8_lossy(&sums).to_string();
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for line in sums_text.lines() {
+        if let Some((digest, path)) = line.split_once("  ") {
+            listed.push((digest.trim().to_string(), path.trim().to_string()));
+        }
+    }
+    if listed.is_empty() {
+        fail_msg("SHA256SUMS empty");
+    }
+    let mut leaves: Vec<[u8; 32]> = Vec::new();
+    let mut leaf_rels: Vec<String> = Vec::new();
+    let mut html_texts: Vec<(String, String)> = Vec::new();
+    for (digest, path) in &listed {
+        let Some(data) = fetch_url(&base, &format!("/{path}")) else {
+            fail_msg(&format!("fetch {path}"));
+        };
+        if hex(&sha256(&data)) != *digest {
+            fail_msg(&format!("sha256 mismatch {path}"));
+        }
+        if path != "MERKLE_ROOT" {
+            leaves.push(leaf_hash(path, &data));
+            leaf_rels.push(path.clone());
+        }
+        if path.ends_with(".html") {
+            html_texts.push((path.clone(), String::from_utf8_lossy(&data).to_string()));
+        }
+    }
+    let levels = merkle_levels(&leaves);
+    let computed = levels
+        .last()
+        .and_then(|l| l.first())
+        .map(|h| hex(h))
+        .unwrap_or_default();
+    let root_hex = String::from_utf8_lossy(&root_file).trim().to_string();
+    if computed != root_hex {
+        fail_msg("MERKLE_ROOT mismatch");
+    }
+    let Some(root_bytes) = hex_decode(&root_hex).filter(|b| b.len() == 32) else {
+        fail_msg("bad MERKLE_ROOT");
+    };
+    let root_arr: [u8; 32] = root_bytes.try_into().unwrap();
+    for (path, text) in &html_texts {
+        let Some(proof) = extract_proof(text) else {
+            fail_msg(&format!("proof missing {path}"));
+        };
+        let Some(idx) = leaf_rels.iter().position(|r| r == path) else {
+            fail_msg(&format!("{path} not in leaves"));
+        };
+        if !merkle_verify(&leaves[idx], &proof, &root_arr) {
+            fail_msg(&format!("proof invalid {path}"));
+        }
+    }
+    println!(
+        "verify-url OK: signatures (local signers), {} files, merkle root, generation={generation}",
+        listed.len()
+    );
+    exit(0);
 }
 
 fn pr_lane(category: &str, files: &[&str], breaking: bool) -> &'static str {
@@ -2336,7 +2614,8 @@ fn main() {
     let root = env::current_dir().unwrap();
     match env::args().nth(1).as_deref() {
         Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
-        Some("claimcheck") => claimcheck_cmd(),
+        Some("claimcheck") => claimcheck_cmd(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("verify-url") => verify_url_cmd(&env::args().skip(2).collect::<Vec<_>>()),
         Some("next-chain") => next_chain_cmd(&root),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),
@@ -3046,6 +3325,7 @@ mod tests {
             "Contact: mailto:test@example.invalid\nExpires: 2999-01-01T00:00:00Z\n",
         )
         .unwrap();
+        std::fs::write(root.join("llms.txt"), "test\n").unwrap();
         std::fs::write(
             root.join("manifest-chain.toml"),
             "generation = 1\nprev = \"0000000000000000000000000000000000000000000000000000000000000000\"\ncommit = \"null\"\n",

@@ -81,6 +81,19 @@ jobs:
           if git rev-parse "$tree_ref" >/dev/null 2>&1; then
             test "$(git rev-parse "$tree_ref")" = "$(grep '^tree:' docs/2026-12-23-verify.md | awk '{print $2}')"
           fi
+  envelope1989:
+    needs: prcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f
+        with:
+          extra-conf: experimental-features = nix-command flakes ca-derivations
+      - run: rustup toolchain install nightly-2026-12-21 && cargo build --release && ./target/release/site && ./target/release/site check --unsigned-ok
+      - run: nix-shell -p w3m --run 'w3m -dump -cols 80 dist/index.html > /tmp/index.txt && w3m -dump -cols 80 dist/a/1989.html > /tmp/1989.txt && w3m -dump -cols 80 dist/a/sample.html > /tmp/sample.txt && grep -q 個人檔案室 /tmp/index.txt && grep -q 1989 /tmp/1989.txt && grep -q 範例文章 /tmp/sample.txt && ! grep -q "<script" dist/index.html && ! grep -q "<script" dist/a/1989.html && ! grep -q "<script" dist/a/sample.html'
   formal:
     needs: prcheck
     if: needs.prcheck.outputs.category == 'formal' || github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
@@ -237,7 +250,7 @@ jobs:
     timeout-minutes: 30
     continue-on-error: true
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c141273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked cargo-fuzz --version 0.13.2

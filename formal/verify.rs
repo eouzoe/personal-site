@@ -29,17 +29,6 @@ fn esc_char(c: char) -> (out: &'static str)
 }
 
 
-spec fn esc_char_spec(c: char) -> Seq<char> {
-    match c {
-        '&' => seq!['&', 'a', 'm', 'p', ';'],
-        '<' => seq!['&', 'l', 't', ';'],
-        '>' => seq!['&', 'g', 't', ';'],
-        '"' => seq!['&', 'q', 'u', 'o', 't', ';'],
-        '\'' => seq!['&', '#', '3', '9', ';'],
-        _ => seq![],
-    }
-}
-
 spec fn esc_char_spec_str(c: char) -> &'static str {
     match c {
         '&' => "&amp;",
@@ -51,35 +40,20 @@ spec fn esc_char_spec_str(c: char) -> &'static str {
     }
 }
 
-proof fn esc_char_safe_spec(c: char)
-    ensures
-        forall|x: char| esc_char_spec(c).contains(x) ==> x != '<' && x != '>' && x != '"' && x != '\'',
-{
-    match c {
-        '&' => {}
-        '<' => {}
-        '>' => {}
-        '"' => {}
-        '\'' => {}
-        _ => {}
-    }
-}
-
 fn esc_char_checked(c: char) -> (out: &'static str)
     ensures
         out == esc_char_spec_str(c),
-        forall|x: char| esc_char_spec(c).contains(x) ==> x != '<' && x != '>' && x != '"' && x != '\'',
+        forall|x: char| (out@).contains(x) ==> x != '<' && x != '>' && x != '"' && x != '\'',
 {
     let out = esc_char(c);
     match c {
-        '&' => { assert(out == esc_char_spec_str('&')); }
-        '<' => { assert(out == esc_char_spec_str('<')); }
-        '>' => { assert(out == esc_char_spec_str('>')); }
-        '"' => { assert(out == esc_char_spec_str('"')); }
-        '\'' => { assert(out == esc_char_spec_str('\'')); }
-        _ => { assert(out == esc_char_spec_str(c)); }
+        '&' => proof { reveal_strlit("&amp;"); }
+        '<' => proof { reveal_strlit("&lt;"); }
+        '>' => proof { reveal_strlit("&gt;"); }
+        '"' => proof { reveal_strlit("&quot;"); }
+        '\'' => proof { reveal_strlit("&#39;"); }
+        _ => proof { reveal_strlit(""); }
     }
-    assert(forall|x: char| esc_char_spec(c).contains(x) ==> x != '<' && x != '>' && x != '"' && x != '\'');
     out
 }
 

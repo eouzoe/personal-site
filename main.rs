@@ -1643,7 +1643,44 @@ fn regular_file(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-const PRINCIPAL: &str = "site-maintainer";
+fn not_group_world_writable(p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(p)
+        .map(|m| m.mode() & 0o022 == 0)
+        .unwrap_or(false)
+}
+
+fn resolve_keygen_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    for d in dirs {
+        if !d.is_absolute() {
+            continue;
+        }
+        let cand = d.join("ssh-keygen");
+        if regular_file(&cand)
+            && not_group_world_writable(&cand)
+            && d.ancestors()
+                .take_while(|a| *a != Path::new("/"))
+                .all(not_group_world_writable)
+        {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn resolve_keygen() -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    let dirs: Vec<PathBuf> = env::split_paths(&path).collect();
+    resolve_keygen_in(&dirs)
+}
+
+fn signers_principal(text: &str) -> Option<String> {
+    text.lines()
+        .find(|l| !l.trim().is_empty())?
+        .split_whitespace()
+        .next()
+        .map(str::to_string)
+}
 
 fn verify_signature(root: &Path) -> bool {
     verify_one(root, "SHA256SUMS") && verify_one(root, "MERKLE_ROOT")
@@ -1658,10 +1695,18 @@ fn verify_one(root: &Path, sums_name: &str) -> bool {
         return false;
     }
     let data = fs::read(&sums).unwrap_or_default();
-    let keygen = env::var("SSH_KEYGEN_BIN").unwrap_or_else(|_| "ssh-keygen".into());
+    let principal = fs::read_to_string(&allowed)
+        .ok()
+        .and_then(|t| signers_principal(&t));
+    let Some(principal) = principal else {
+        return false;
+    };
+    let Some(keygen) = resolve_keygen() else {
+        return false;
+    };
     let mut child = match Command::new(&keygen)
         .args(["-Y", "verify", "-f", allowed.to_str().unwrap()])
-        .args(["-I", PRINCIPAL, "-n", "site", "-s"])
+        .args(["-I", &principal, "-n", "site", "-s"])
         .arg(sig.to_str().unwrap())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1699,7 +1744,9 @@ fn sign_with_key(root: &Path, key: &str) {
     if !errs.is_empty() {
         fail(&format!("dist does not pass check: {}", errs[0]));
     }
-    let keygen = env::var("SSH_KEYGEN_BIN").unwrap_or_else(|_| "ssh-keygen".into());
+    let Some(keygen) = resolve_keygen() else {
+        fail("ssh-keygen not found in a trusted PATH directory");
+    };
     for sums_name in ["SHA256SUMS", "MERKLE_ROOT"] {
         let sums = root.join("dist").join(sums_name);
         if !regular_file(&sums) {
@@ -3471,5 +3518,59 @@ mod tests {
     fn b64_roundtrip_shape() {
         assert_eq!(b64(b"hello"), "aGVsbG8=");
         assert_eq!(b64(&sha256(b"abc")).len(), 44);
+    }
+
+    #[test]
+    fn b64_rfc4648_vectors() {
+        for (raw, enc) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(b64(raw), enc, "input {raw:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(not(miri))]
+    fn keygen_resolution_rejects_writable_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::current_dir()
+            .unwrap()
+            .join(format!("target/keygen_test_{}", std::process::id()));
+        let bin = base.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("ssh-keygen");
+        fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(resolve_keygen_in(std::slice::from_ref(&bin)), None);
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(resolve_keygen_in(std::slice::from_ref(&bin)), None);
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(resolve_keygen_in(std::slice::from_ref(&bin)), None);
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            resolve_keygen_in(std::slice::from_ref(&bin)),
+            Some(fake.clone())
+        );
+        assert_eq!(resolve_keygen_in(&[PathBuf::from("relative/bin")]), None);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn principal_read_from_signers_text() {
+        assert_eq!(
+            signers_principal("site-maintainer namespaces=\"site\" ssh-ed25519 AAAA\n"),
+            Some("site-maintainer".to_string())
+        );
+        assert_eq!(signers_principal("\n  \nx a b\n"), Some("x".to_string()));
+        assert_eq!(signers_principal(""), None);
+        assert_eq!(signers_principal("  \n"), None);
     }
 }

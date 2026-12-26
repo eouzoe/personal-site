@@ -9,10 +9,12 @@ use std::process::{exit, Command};
 
 const MAX_INPUT: usize = 256 * 1024;
 const MAX_LINES: usize = 10_000;
-const CSS: &str = "body{background:#e8e3d3;color:#14201c;font-family:Georgia,'Times New Roman',serif;margin:0}main{max-width:600px;margin:0 auto;padding:24px 16px 48px}h1{font-size:22px;letter-spacing:.04em;margin:0 0 8px}h2{font-size:17px;margin:28px 0 8px;color:#234034}h3{font-size:15px;margin:20px 0 6px}p,li{font-size:15px;line-height:1.7}a{color:#1d4e5e}a:visited{color:#5b3a6e}code,pre{font-family:'Courier New',monospace}pre{background:#14201c;color:#e8e3d3;padding:12px;overflow-x:auto;font-size:13px}blockquote{border-left:3px solid #6b5a2e;margin:16px 0;padding:4px 12px;color:#234034}.stamp{display:inline-block;border:1px solid #6b5a2e;color:#6b5a2e;padding:1px 6px;font-size:11px;letter-spacing:.15em}.meta{font-family:'Courier New',monospace;font-size:12px;color:#4a5a52}footer{border-top:3px double #6b5a2e;margin-top:40px;padding-top:12px;font-size:12px}@media print{body{background:#fff}main{max-width:none}}";
+const CSS: &str = "body{background:#e8e3d3;color:#14201c;line-height:1.6;font-family:Georgia,'Times New Roman',serif;margin:0}main{max-width:65ch;margin:0 auto;padding:39px 16px 63px}h1{font-size:22px;letter-spacing:.04em;margin:0 0 8px}h2{font-size:17px;margin:28px 0 8px;color:#234034}h3{font-size:15px;margin:20px 0 6px}p,li{font-size:15px}a{color:#1d4e5e}a:visited{color:#5b3a6e}code,pre{font-family:'Courier New',monospace}pre{background:#14201c;color:#e8e3d3;padding:12px;overflow-x:auto;font-size:13px}blockquote{border-left:3px solid #6b5a2e;margin:16px 0;padding:4px 12px;color:#234034}.stamp{display:inline-block;border:1px solid #6b5a2e;color:#6b5a2e;padding:1px 6px;font-size:11px;letter-spacing:.15em}.meta{font-family:'Courier New',monospace;font-size:12px;color:#4a5a52}footer{border-top:3px double #6b5a2e;margin-top:40px;padding-top:12px;font-size:12px}@media print{body{background:#fff}main{max-width:none}}";
 
 const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n  X-Frame-Options: DENY\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n\n/verify.html\n  ! Content-Security-Policy\n  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
 const MAX_ARTICLES: usize = 1000;
+const MAX_PAGE_BYTES: usize = 32 * 1024;
+const MAX_CSS_BYTES: usize = 8 * 1024;
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -1390,6 +1392,7 @@ fn scan_html(
     .collect();
     let mut rest = text;
     let mut stack: Vec<String> = Vec::new();
+    let mut stylesheet_links = 0usize;
     while let Some(lt) = rest.find('<') {
         let after = &rest[lt..];
         if after.starts_with("<!--") {
@@ -1526,6 +1529,10 @@ fn scan_html(
             }
         }
         if tag == "link" {
+            stylesheet_links += 1;
+            if stylesheet_links > 1 {
+                errs.push(format!("{rel}: css outside envelope: multiple stylesheets"));
+            }
             if let (Some(h), Some(sri)) = (&href, &integrity) {
                 let resolved = if h.contains("://") {
                     None
@@ -1576,6 +1583,12 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
         }
     });
     if let Some(css_src) = css_text.as_deref() {
+        if css_src.len() > MAX_CSS_BYTES {
+            errs.push("css outside envelope: too large".into());
+        }
+        if css_src.contains("@font-face") || css_src.contains("url(") {
+            errs.push("css outside envelope: external resource reference".into());
+        }
         let paper = css_hex_after(css_src, "body{background:#");
         let ink = css_hex_after(css_src, ";color:#");
         let meta = css_hex_after(css_src, "font-size:12px;color:#");
@@ -1651,6 +1664,9 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
 
         if rel == "verify.html" {
             continue;
+        }
+        if text.len() > MAX_PAGE_BYTES {
+            errs.push(format!("{rel}: page outside envelope: too large"));
         }
         let css_bytes = early_css.as_ref().and_then(|n| fs::read(dist.join(n)).ok());
         errs.extend(scan_html(
@@ -3525,6 +3541,41 @@ mod tests {
                 std::fs::write(&p, s.replace("</main>", "")).unwrap();
             },
             "mismatched",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("a/sample.html");
+                let mut s = std::fs::read_to_string(&p).unwrap();
+                s.push_str(&"<p>x</p>".repeat(MAX_PAGE_BYTES / 8));
+                std::fs::write(&p, s).unwrap();
+            },
+            "outside envelope",
+        );
+        case(
+            &|dist: &Path| {
+                let p = dist.join("index.html");
+                let s = std::fs::read_to_string(&p).unwrap();
+                let link = s
+                    .lines()
+                    .find(|l| l.contains("stylesheet"))
+                    .unwrap_or("")
+                    .to_string();
+                std::fs::write(&p, s.replace("</head>", &format!("{link}</head>"))).unwrap();
+            },
+            "outside envelope",
+        );
+        case(
+            &|dist: &Path| {
+                for e in std::fs::read_dir(dist).unwrap() {
+                    let e = e.unwrap();
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("style.") && name.ends_with(".css") {
+                        let s = std::fs::read_to_string(e.path()).unwrap();
+                        std::fs::write(e.path(), format!("{s}@font-face{{}}")).unwrap();
+                    }
+                }
+            },
+            "outside envelope",
         );
         case(
             &|dist: &Path| {

@@ -1,0 +1,13 @@
+personal-site: 個人純文字網站，零 JS（verify 頁除外）、零第三方。
+
+如何驗證（信任錨在站外，不要信任伺服器送的 JS）:
+- ./site verify-url <url>（repo 內的 verifier，或 nix run .#verify -- <url>）
+- 離線 ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s SHA256SUMS.sig < SHA256SUMS
+
+驗了什麼:
+- claims.toml: 每條宣稱綁 evidence 指令與期望 exit code，./site claimcheck 執行核對，結果可加 --json 取得。
+- dist/MANIFEST.json: generation（單調序號）、prev（前一版 manifest 雜湊鏈）、source_commit、toolchain、signer 指紋，含於已簽 SHA256SUMS。
+- proof.html: 憑證頁（宣稱登記、generation、commit、root、手動驗證指令、殘餘風險），本身在 Merkle tree 內。
+
+剩下什麼風險:
+- 見 docs/threat-model.md（部署平台標頭失效、回滾防線在部署閘門、verify.html 同源載入不構成信任錨）。

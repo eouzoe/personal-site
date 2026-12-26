@@ -1791,18 +1791,7 @@ fn pr_category(path: &str) -> &'static str {
         "formal"
     } else if path.starts_with("display/") {
         "display"
-    } else if path.starts_with(".github/")
-        || path.starts_with("tasks/")
-        || matches!(
-            path,
-            "verify-all"
-                | "sign-via-oikos.nu"
-                | "build-dist.nu"
-                | "alchemy.run.ts"
-                | "package.json"
-                | "bun.lock"
-        )
-    {
+    } else if path.starts_with(".github/") || path.starts_with("tasks/") {
         "ci"
     } else if path.starts_with("docs/")
         || path.starts_with("orders/")
@@ -1825,11 +1814,10 @@ fn added_line_is_comment(path: &str, line: &str) -> bool {
         return true;
     }
     if t.starts_with('#') && !t.starts_with("#!") && !t.starts_with("#[") {
-        return path == "verify-all"
-            || matches!(
-                path.rsplit('.').next(),
-                Some("py" | "nu" | "nix" | "yml" | "yaml" | "toml")
-            );
+        return matches!(
+            path.rsplit('.').next(),
+            Some("py" | "nu" | "nix" | "yml" | "yaml" | "toml")
+        );
     }
     false
 }
@@ -1898,58 +1886,6 @@ fn valid_branch_name(branch: &str) -> bool {
             .map(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             .unwrap_or(false)
         && !slug.ends_with('-')
-}
-
-fn changelog_group(title: &str) -> Option<&'static str> {
-    let head = title.split(':').next()?;
-    if head.ends_with('!') {
-        return Some("Changed");
-    }
-    let kind = head.trim_end_matches('!');
-    let kind = kind.split('(').next().unwrap_or(kind);
-    match kind {
-        "feat" => Some("Added"),
-        "fix" => Some("Fixed"),
-        "refactor" | "perf" => Some("Changed"),
-        "docs" => Some("Docs"),
-        "build" => Some("Build"),
-        "ci" => Some("CI"),
-        "test" => Some("Tests"),
-        "chore" => Some("Chore"),
-        _ => None,
-    }
-}
-
-fn changelog_cmd() -> ! {
-    let last_tag = git_out(&["describe", "--tags", "--abbrev=0", "HEAD^"]);
-    let range = match last_tag.as_deref().filter(|t| !t.is_empty()) {
-        Some(tag) => format!("{tag}..HEAD"),
-        None => "HEAD".to_string(),
-    };
-    let titles = git_out(&["log", "--format=%s", &range])
-        .unwrap_or_else(|| fail("changelog: git log failed"));
-    let order = [
-        "Added", "Changed", "Fixed", "Tests", "Build", "CI", "Docs", "Chore",
-    ];
-    let mut groups: Vec<(&str, Vec<&str>)> = order.iter().map(|g| (*g, Vec::new())).collect();
-    for t in titles.lines().filter(|l| !l.is_empty()) {
-        if let Some(g) = changelog_group(t) {
-            if let Some((_, items)) = groups.iter_mut().find(|(name, _)| *name == g) {
-                items.push(t);
-            }
-        }
-    }
-    println!("# Changelog");
-    for (name, items) in &groups {
-        if items.is_empty() {
-            continue;
-        }
-        println!("\n## {name}");
-        for item in items {
-            println!("- {item}");
-        }
-    }
-    exit(0);
 }
 
 fn is_version_line(path: &str, line: &str) -> bool {
@@ -2085,11 +2021,9 @@ fn prcheck(base: &str) -> ! {
 }
 
 struct Claim {
-    expires: String,
     id: String,
-    level: u32,
-    kind: String,
     cmd: String,
+    expect: i32,
     residual: String,
 }
 
@@ -2103,11 +2037,9 @@ fn parse_claims(text: &str) -> Vec<Claim> {
                 out.push(c);
             }
             cur = Some(Claim {
-                expires: String::new(),
                 id: String::new(),
-                level: 0,
-                kind: String::new(),
                 cmd: String::new(),
+                expect: 0,
                 residual: String::new(),
             });
             continue;
@@ -2119,123 +2051,61 @@ fn parse_claims(text: &str) -> Vec<Claim> {
         let v = v.trim();
         let val = v
             .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
+            .and_then(|x| x.strip_suffix('"'))
             .unwrap_or(v)
             .to_string();
         match k.trim() {
             "id" => c.id = val,
-            "level" => c.level = val.parse().unwrap_or(u32::MAX),
-            "kind" => c.kind = val,
             "cmd" => c.cmd = val,
+            "expect" => c.expect = val.parse().unwrap_or(-1),
             "residual" => c.residual = val,
-            "expires" => c.expires = val,
             _ => {}
         }
     }
     if let Some(c) = cur.take() {
         out.push(c);
     }
-    out.into_iter().filter(|c| !c.id.is_empty()).collect()
+    out.into_iter()
+        .filter(|c| !c.id.is_empty() && !c.cmd.is_empty())
+        .collect()
 }
 
-fn claim_evidence_level(kind: &str, passed: bool) -> u32 {
-    if !passed {
-        return 0;
-    }
-    match kind {
-        "proof" => 3,
-        "tested" => 2,
-        "checked" => 1,
-        _ => 0,
-    }
-}
-
-fn claims_table(claims: &[Claim], results: &[(bool, u32, String)]) -> String {
-    let mut lines = vec![
-        "| id | level | kind | expires | evidence | cmd | residual |".to_string(),
-        "|---|---|---|---|---|---|---|".to_string(),
-    ];
-    for (c, (passed, ev, _hash)) in claims.iter().zip(results.iter()) {
-        let ev_str = if *passed {
-            format!("PASS ({ev})")
-        } else {
-            "FAIL (0)".to_string()
-        };
-        lines.push(format!(
-            "| {} | {} | {} | {} | {} | `{}` | {} |",
-            c.id, c.level, c.kind, c.expires, ev_str, c.cmd, c.residual
-        ));
-    }
-    lines.join("\n")
-}
-
-fn run_claim_cmd(cmd: &str) -> (bool, String) {
-    let mut toks = cmd.split_whitespace();
-    let Some(first) = toks.next() else {
-        return (false, "empty".into());
-    };
-    let prog = if let Some(rest) = first.strip_prefix("~/") {
-        let home = env::var("HOME").unwrap_or_default();
-        format!("{home}/{rest}")
-    } else {
-        first.to_string()
-    };
-    let out = Command::new(&prog).args(toks).output();
-    match out {
-        Ok(o) => {
-            let mut combined = o.stdout.clone();
-            combined.extend_from_slice(&o.stderr);
-            (
-                o.status.success(),
-                hex(&sha256(&combined))[..16].to_string(),
-            )
-        }
-        Err(_) => (false, "spawn-failed".into()),
-    }
-}
-
-fn claim_expired(expires: &str, today: &str) -> bool {
-    !expires.is_empty() && valid_date(expires) && today > expires
-}
-
-fn claims_cmd(_args: &[String]) -> ! {
+fn claimcheck_cmd() -> ! {
     let text =
         fs::read_to_string("claims.toml").unwrap_or_else(|e| fail(&format!("claims.toml: {e}")));
     let claims = parse_claims(&text);
     if claims.is_empty() {
         fail("claims.toml: no claims parsed");
     }
-    let mut results: Vec<(bool, u32, String)> = Vec::new();
     let mut all_ok = true;
     for c in &claims {
-        let expired = claim_expired(&c.expires, &today_yyyy_mm_dd());
-        let (passed, hash) = run_claim_cmd(&c.cmd);
-        let ev = if expired {
-            0
-        } else {
-            claim_evidence_level(&c.kind, passed)
+        let mut parts = c.cmd.split_whitespace();
+        let Some(prog) = parts.next() else {
+            all_ok = false;
+            continue;
         };
-        let claim_ok = passed && !expired && c.level <= ev;
-        if expired {
-            eprintln!(
-                "claim {} EXPIRED {} (today {})",
-                c.id,
-                c.expires,
-                today_yyyy_mm_dd()
-            );
-        }
-        all_ok &= claim_ok;
+        let prog_path = match prog.strip_prefix("~/") {
+            Some(rest) => match env::var_os("HOME") {
+                Some(home) => Path::new(&home).join(rest).to_string_lossy().into_owned(),
+                None => prog.to_string(),
+            },
+            None => prog.to_string(),
+        };
+        let status = Command::new(&prog_path).args(parts).status();
+        let code = status
+            .as_ref()
+            .map(|st| st.code().unwrap_or(-1))
+            .unwrap_or(-2);
+        let ok = code == c.expect;
+        all_ok &= ok;
         println!(
-            "{} {} level={} evidence={}",
+            "{} {} exit={} expect={}",
             c.id,
-            if claim_ok { "PASS" } else { "FAIL" },
-            c.level,
-            ev
+            if ok { "PASS" } else { "FAIL" },
+            code,
+            c.expect
         );
-        results.push((passed, ev, hash));
     }
-    let table = claims_table(&claims, &results);
-    println!("{table}");
     exit(if all_ok { 0 } else { 1 });
 }
 
@@ -2253,63 +2123,11 @@ fn pr_lane(category: &str, files: &[&str], breaking: bool) -> &'static str {
     "feature"
 }
 
-fn upkeep_cmd() -> ! {
-    let text = fs::read_to_string("maintenance.toml")
-        .unwrap_or_else(|e| fail(&format!("maintenance.toml: {e}")));
-    let mut items: Vec<(String, String, String)> = Vec::new();
-    let mut cur: Option<(String, String, String)> = None;
-    for line in text.lines() {
-        let t = line.trim();
-        if t == "[[item]]" {
-            if let Some(it) = cur.take() {
-                items.push(it);
-            }
-            cur = Some((String::new(), String::new(), String::new()));
-            continue;
-        }
-        let Some((k, v)) = t.split_once('=') else {
-            continue;
-        };
-        let Some(c) = cur.as_mut() else { continue };
-        let val = v
-            .trim()
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .unwrap_or(v.trim())
-            .to_string();
-        match k.trim() {
-            "name" => c.0 = val,
-            "path" => c.1 = val,
-            "update" => c.2 = val,
-            _ => {}
-        }
-    }
-    if let Some(it) = cur.take() {
-        items.push(it);
-    }
-    let mut ok = true;
-    for (name, path, update) in &items {
-        let exists = Path::new(path).exists();
-        ok &= exists;
-        println!(
-            "{} {} path={} update: {}",
-            if exists { "OK" } else { "MISSING" },
-            name,
-            path,
-            update
-        );
-    }
-    println!("upkeep: {} item(s)", items.len());
-    exit(if ok && !items.is_empty() { 0 } else { 1 });
-}
-
 fn main() {
     let root = env::current_dir().unwrap();
     match env::args().nth(1).as_deref() {
         Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
-        Some("claims") => claims_cmd(&env::args().skip(2).collect::<Vec<_>>()),
-        Some("changelog") => changelog_cmd(),
-        Some("upkeep") => upkeep_cmd(),
+        Some("claimcheck") => claimcheck_cmd(),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),
         None => build(&root),
@@ -2642,9 +2460,6 @@ mod tests {
         }
         assert!(total >= 50, "mutation ledger too small: {total}");
         assert_eq!(killed, total, "mutation score {killed}/{total}");
-        assert!(claim_expired("2026-01-01", "2026-12-24"));
-        assert!(!claim_expired("2027-03-01", "2026-12-24"));
-        assert!(!claim_expired("", "2026-12-24"));
     }
 
     #[test]
@@ -2934,17 +2749,13 @@ mod tests {
         assert_eq!(pr_category("pkgs.nix"), "nix");
         assert_eq!(pr_category("npins/sources.json"), "nix");
         assert_eq!(pr_category(".github/workflows/ci.yml"), "ci");
-        assert_eq!(pr_category("verify-all"), "ci");
         assert_eq!(pr_category("docs/threat-model.md"), "docs");
         assert_eq!(pr_category("README.md"), "docs");
         assert!(added_line_is_comment("main.rs", "// hello"));
-        assert!(added_line_is_comment("verify-all", "# comment"));
+        assert!(added_line_is_comment("x.py", "# comment"));
         assert!(!added_line_is_comment("main.rs", "#[test]"));
         assert!(!added_line_is_comment("main.rs", "let u = \"https://x\";"));
-        assert!(!added_line_is_comment(
-            "verify-all",
-            "#!/usr/bin/env python3"
-        ));
+        assert!(!added_line_is_comment("x.py", "#!/usr/bin/env python3"));
         assert!(valid_commit_title("feat(site): add checker"));
         assert!(valid_commit_title("fix: correct href resolution"));
         assert!(valid_commit_title("feat(display): add blitter!"));
@@ -2956,19 +2767,18 @@ mod tests {
     }
 
     #[test]
-    fn claims_parse_and_evidence() {
-        let text = "[[claim]]\nid = \"x\"\nlevel = 3\nkind = \"tested\"\ncmd = \"true\"\nresidual = \"r\"\n\n[[claim]]\nid = \"y\"\nlevel = 2\nkind = \"proof\"\ncmd = \"true\"\nresidual = \"r2\"\n";
+    fn claimcheck_parses_registry() {
+        let text = "[[claim]]\nid = \"x\"\ncmd = \"true\"\nexpect = 3\nresidual = \"r\"\n\n[[claim]]\nid = \"y\"\ncmd = \"false\"\nresidual = \"r2\"\n";
         let claims = parse_claims(text);
         assert_eq!(claims.len(), 2);
         assert_eq!(claims[0].cmd, "true");
-        assert_eq!(claim_evidence_level("tested", true), 2);
-        assert_eq!(claim_evidence_level("proof", true), 3);
-        assert_eq!(claim_evidence_level("proof", false), 0);
-        assert!(claims[0].level > claim_evidence_level(&claims[0].kind, true));
+        assert_eq!(claims[0].expect, 3);
+        assert_eq!(claims[1].expect, 0);
+        assert!(claims.iter().all(|c| !c.id.is_empty() && !c.cmd.is_empty()));
     }
 
     #[test]
-    fn branch_and_changelog_rules() {
+    fn branch_and_version_rules() {
         assert!(valid_branch_name("main"));
         assert!(valid_branch_name("canary"));
         assert!(valid_branch_name("pr/add-scanner-tests"));
@@ -2980,10 +2790,6 @@ mod tests {
         assert!(is_version_line("Cargo.toml", "version = \"0.2.0\""));
         assert!(!is_version_line("main.rs", "version = \"0.2.0\""));
         assert!(!valid_branch_name("feature-xyz"));
-        assert_eq!(changelog_group("feat(site): add x"), Some("Added"));
-        assert_eq!(changelog_group("fix!: correct href"), Some("Changed"));
-        assert_eq!(changelog_group("docs: update tiers"), Some("Docs"));
-        assert_eq!(changelog_group("random title"), None);
         assert_eq!(pr_lane("docs", &["docs/x.md"], false), "content");
         assert_eq!(pr_lane("site", &["content/a.md"], false), "content");
         assert_eq!(

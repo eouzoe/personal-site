@@ -196,7 +196,7 @@ jobs:
     needs: prcheck
     if: github.ref_name == 'nightly'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -217,7 +217,7 @@ jobs:
           chmod +x /tmp/cargo-shim/cargo
       - env:
           CARGO: /tmp/cargo-shim/cargo
-        run: cargo-mutants mutants --in-place --timeout 30 --output mutants.out
+        run: cargo-mutants mutants --in-place --timeout 10 --output mutants.out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

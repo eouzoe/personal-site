@@ -46,9 +46,39 @@ def hostOf (u : List Char) : List Char :=
 def uniWhitespace (c : Char) : Bool :=
   c.isWhitespace || [133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288].contains c.toNat
 
+def asciiAlnumDash (c : Char) : Bool :=
+  decide ((48 ≤ c.toNat ∧ c.toNat ≤ 57) ∨ (65 ≤ c.toNat ∧ c.toNat ≤ 90)
+    ∨ (97 ≤ c.toNat ∧ c.toNat ≤ 122) ∨ c = '-')
+
+def labelOk (l : List Char) : Bool :=
+  !(l.isEmpty) && decide (l.length ≤ 63) && l.all asciiAlnumDash
+    && !(l.head? == some '-') && !(l.getLast? == some '-')
+
+def splitOnDot : List Char → List (List Char)
+  | [] => [[]]
+  | '.' :: t => [] :: splitOnDot t
+  | c :: t =>
+    match splitOnDot t with
+    | [] => [[c]]
+    | h :: tl => (c :: h) :: tl
+
+def portValue (p : List Char) : Nat :=
+  p.foldl (fun acc c => acc * 10 + (c.toNat - 48)) 0
+
+def portOk (rest : List Char) : Bool :=
+  match rest with
+  | [] => true
+  | _ :: port =>
+    !(port.isEmpty) && port.all (fun c => decide (48 ≤ c.toNat ∧ c.toNat ≤ 57))
+      && decide (portValue port ≤ 65535)
+
+def hostportOk (hostport : List Char) : Bool :=
+  portOk (hostport.dropWhile (· != ':'))
+    && (splitOnDot (hostport.takeWhile (· != ':'))).all labelOk
+
 def httpsOk (u : List Char) : Bool :=
   let host := hostOf u
-  !(host.isEmpty) && !(host.contains '@') && host.all (fun c => !(uniWhitespace c))
+  !(host.isEmpty) && !(host.contains '@') && hostportOk host
 
 def fragOk (u : List Char) : Bool :=
   match u.dropWhile (· != '#') with

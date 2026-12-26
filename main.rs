@@ -2048,6 +2048,7 @@ fn valid_commit_title(s: &str) -> bool {
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+#[cfg_attr(mutants, mutants::skip)]
 fn git_out(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
     if out.status.success() {
@@ -2314,6 +2315,7 @@ fn pr_lane(category: &str, files: &[&str], breaking: bool) -> &'static str {
     "feature"
 }
 
+#[cfg_attr(mutants, mutants::skip)]
 fn main() {
     let root = env::current_dir().unwrap();
     match env::args().nth(1).as_deref() {
@@ -3524,6 +3526,78 @@ mod tests {
         );
         assert_eq!(resolve_keygen_in(&[PathBuf::from("relative/bin")]), None);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hex_decode_edges() {
+        assert_eq!(hex_decode("00ff"), Some(vec![0, 255]));
+        assert_eq!(hex_decode(""), Some(vec![]));
+        assert_eq!(hex_decode("zz"), None);
+        assert_eq!(hex_decode("0"), None);
+        assert_eq!(hex_decode("0g"), None);
+    }
+
+    #[test]
+    fn strip_proof_and_leaf_ignore_proof_value() {
+        let a = "<meta name=\"merkle-proof\" content=\"ABC\"><p>x</p>";
+        let b = "<meta name=\"merkle-proof\" content=\"XYZ123\"><p>x</p>";
+        assert_eq!(strip_proof(a), strip_proof(b));
+        assert_eq!(
+            leaf_hash("a/x.html", a.as_bytes()),
+            leaf_hash("a/x.html", b.as_bytes())
+        );
+        assert_ne!(
+            leaf_hash("a/x.html", a.as_bytes()),
+            leaf_hash("a/x.html", b"<p>y</p>")
+        );
+    }
+
+    #[test]
+    #[cfg(not(miri))]
+    fn today_format_and_civil_known_dates() {
+        let t = today_yyyy_mm_dd();
+        assert_eq!(t.len(), 10);
+        assert_eq!(t.as_bytes()[4], b'-');
+        assert_eq!(t.as_bytes()[7], b'-');
+        assert!(valid_date(&t));
+        assert_eq!(civil_from_days(-25567), (1900, 1, 1));
+        assert_eq!(civil_from_days(19723), (2024, 1, 1));
+        assert_eq!(civil_from_days(19782), (2024, 2, 29));
+    }
+
+    #[test]
+    #[cfg(not(miri))]
+    fn verify_signature_rejects_tampered_sums() {
+        let root = make_test_root("signneg");
+        let key = root.join("test_signing_key");
+        let gen = Command::new("ssh-keygen")
+            .args(["-t", "ed25519", "-N", ""])
+            .arg("-f")
+            .arg(&key)
+            .stdin(std::process::Stdio::null())
+            .status();
+        match gen {
+            Ok(s) if s.success() => {}
+            _ => {
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+        }
+        let publine = std::fs::read_to_string(root.join("test_signing_key.pub")).unwrap();
+        std::fs::write(
+            root.join("allowed-signers"),
+            format!("site-maintainer namespaces=\"site\" {}\n", publine.trim()),
+        )
+        .unwrap();
+        build(&root);
+        sign_with_key(&root, key.to_str().unwrap());
+        assert!(verify_signature(&root));
+        let sums = root.join("dist/SHA256SUMS");
+        let mut body = std::fs::read_to_string(&sums).unwrap();
+        body.push(' ');
+        std::fs::write(&sums, body).unwrap();
+        assert!(!verify_signature(&root), "tampered sums must not verify");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

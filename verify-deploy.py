@@ -103,7 +103,6 @@ def main():
             leaves[path] = sha256(strip_proof(data.decode()).encode())
         else:
             leaves[path] = sha256(data)
-    leaves.pop("MANIFEST.json", None)
     ordered = sorted(leaves)
     level = [leaves[p] for p in ordered]
     while len(level) > 1:

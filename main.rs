@@ -857,64 +857,32 @@ fn toolchain_of(text: &str) -> String {
         .unwrap_or_default()
 }
 
-fn manifest_chain_upto(head: &str, root: &Path) -> Option<String> {
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
-    let cur_toolchain = fs::read_to_string(root.join("rust-toolchain.toml"))
-        .map(|t| toolchain_of(&t))
-        .unwrap_or_default();
-    let cur_signer = fs::read_to_string(root.join("allowed-signers"))
+fn chain_state(root: &Path) -> (usize, String, String) {
+    let fallback = (0usize, "0".repeat(64), "null".to_string());
+    let text = match fs::read_to_string(root.join("manifest-chain.toml"))
         .ok()
-        .or_else(|| fs::read_to_string("allowed-signers").ok())
-        .and_then(|t| signer_pubkey_hex(&t))
-        .unwrap_or_default();
-    let cache_key = format!("{head}:{cur_signer}:{cur_toolchain}");
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock() {
-        if let Some((cached_head, body)) = guard.as_ref() {
-            if cached_head == &cache_key {
-                return Some(body.clone());
-            }
+        .or_else(|| fs::read_to_string("manifest-chain.toml").ok())
+    {
+        Some(t) => t,
+        None => return fallback,
+    };
+    let (mut gen, mut prev, mut commit) = (0usize, "0".repeat(64), "null".to_string());
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v.trim().trim_matches('"');
+        match k.trim() {
+            "generation" => gen = v.parse().unwrap_or(0),
+            "prev" => prev = v.to_string(),
+            "commit" => commit = v.to_string(),
+            _ => {}
         }
     }
-    let list = git_out(&["rev-list", "--reverse", head])?;
-    let commits: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
-    if commits.is_empty() || commits.last() != Some(&head) {
-        return None;
-    }
-    let mut prev = "0".repeat(64);
-    let mut body = String::new();
-    for (i, commit) in commits.iter().enumerate() {
-        let toolchain = git_out(&["show", &format!("{commit}:rust-toolchain.toml")])
-            .map(|t| toolchain_of(&t))
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| cur_toolchain.clone());
-        let signer = if *commit == head && !cur_signer.is_empty() {
-            cur_signer.clone()
-        } else {
-            git_out(&["show", &format!("{commit}:allowed-signers")])
-                .and_then(|t| signer_pubkey_hex(&t))
-                .unwrap_or_else(|| cur_signer.clone())
-        };
-        body = manifest_base(i + 1, commit, &toolchain, &signer, &prev);
-        body.push('\n');
-        prev = hex(&sha256(body.as_bytes()));
-    }
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((cache_key, body.clone()));
-    }
-    Some(body)
+    (gen, prev, commit)
 }
 
 fn manifest_json(root: &Path) -> String {
-    let commit = git_out(&["rev-parse", "HEAD"])
-        .map(|s| s.trim().to_string())
-        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
-    if let Some(head) = commit.as_deref() {
-        if let Some(body) = manifest_chain_upto(head, root) {
-            return body;
-        }
-    }
     let toolchain = fs::read_to_string(root.join("rust-toolchain.toml"))
         .map(|t| toolchain_of(&t))
         .unwrap_or_default();
@@ -923,9 +891,65 @@ fn manifest_json(root: &Path) -> String {
         .or_else(|| fs::read_to_string("allowed-signers").ok())
         .and_then(|t| signer_pubkey_hex(&t))
         .unwrap_or_default();
-    let mut body = manifest_base(0, "null", &toolchain, &signer, &"0".repeat(64));
+    let (generation, prev, commit) = chain_state(root);
+    let mut body = manifest_base(generation, &commit, &toolchain, &signer, &prev);
     body.push('\n');
     body
+}
+
+fn next_chain_cmd(root: &Path) -> ! {
+    let dist = root.join("dist");
+    let manifest = fs::read(dist.join("MANIFEST.json"))
+        .unwrap_or_else(|_| fail("dist/MANIFEST.json missing; run build first"));
+    let root_hex = fs::read_to_string(dist.join("MERKLE_ROOT"))
+        .unwrap_or_else(|_| fail("dist/MERKLE_ROOT missing; run build first"));
+    let root_hex = root_hex.trim().to_string();
+    if !regular_file(&dist.join("MERKLE_ROOT.sig")) {
+        fail("dist/MERKLE_ROOT.sig missing; sign first");
+    }
+    if !verify_signature(root) {
+        fail("dist signatures do not verify; refusing to advance chain");
+    }
+    let (generation, prev, _) = chain_state(root);
+    if generation == 0 {
+        fail("manifest-chain.toml generation is 0");
+    }
+    let commit = git_out(&["rev-parse", "HEAD"])
+        .map(|x| x.trim().to_string())
+        .filter(|x| x.len() == 40 && x.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_else(|| "null".to_string());
+    let manifest_hash = hex(&sha256(&manifest));
+    let signer = fs::read_to_string(root.join("allowed-signers"))
+        .ok()
+        .and_then(|t| signer_pubkey_hex(&t))
+        .unwrap_or_default();
+    let ledger_line = format!("{generation} {root_hex} {commit} {signer} {manifest_hash}\n");
+    let ledger_path = root.join("LEDGER");
+    let existing = fs::read_to_string(&ledger_path).unwrap_or_default();
+    if existing.lines().any(|l| l == ledger_line.trim_end()) {
+        fail("LEDGER already contains this generation/root; chain already advanced");
+    }
+    use std::io::Write;
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&ledger_path)
+        .unwrap_or_else(|e| fail(&format!("LEDGER open: {e}")));
+    let _ = f.write_all(ledger_line.as_bytes());
+    let new_chain = format!(
+        "generation = {}\nprev = \"{}\"\ncommit = \"{}\"\n",
+        generation + 1,
+        manifest_hash,
+        commit
+    );
+    fs::write(root.join("manifest-chain.toml"), new_chain)
+        .unwrap_or_else(|e| fail(&format!("manifest-chain.toml write: {e}")));
+    let _ = prev;
+    println!(
+        "chain advanced: generation {generation} -> {} (LEDGER appended)",
+        generation + 1
+    );
+    exit(0);
 }
 
 fn build(root: &Path) {
@@ -1123,7 +1147,7 @@ fn build(root: &Path) {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if rel == "MERKLE_ROOT" || rel == "MANIFEST.json" {
+        if rel == "MERKLE_ROOT" {
             continue;
         }
         let data = fs::read(f).unwrap_or_else(|e| fail(&format!("{}: {e}", f.display())));
@@ -1651,12 +1675,8 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             if prev.len() != 64 || !prev.bytes().all(|b| b.is_ascii_hexdigit()) {
                 errs.push("MANIFEST.json: bad prev hash".into());
             }
-            if commit != "null" {
-                if let Some(head) = git_out(&["rev-parse", "HEAD"]).map(|s| s.trim().to_string()) {
-                    if head == commit && manifest_json(root) != manifest {
-                        errs.push("MANIFEST.json: chain mismatch".into());
-                    }
-                }
+            if manifest_json(root) != manifest {
+                errs.push("MANIFEST.json: chain mismatch".into());
             }
         }
         Err(_) => errs.push("MANIFEST.json missing".into()),
@@ -1744,11 +1764,7 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             for rel in &sorted_files {
                 if matches!(
                     rel.as_str(),
-                    "MERKLE_ROOT"
-                        | "MERKLE_ROOT.sig"
-                        | "SHA256SUMS"
-                        | "SHA256SUMS.sig"
-                        | "MANIFEST.json"
+                    "MERKLE_ROOT" | "MERKLE_ROOT.sig" | "SHA256SUMS" | "SHA256SUMS.sig"
                 ) {
                     continue;
                 }
@@ -2321,6 +2337,7 @@ fn main() {
     match env::args().nth(1).as_deref() {
         Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
         Some("claimcheck") => claimcheck_cmd(),
+        Some("next-chain") => next_chain_cmd(&root),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),
         None => build(&root),
@@ -3027,6 +3044,16 @@ mod tests {
         std::fs::write(
             root.join("security.txt"),
             "Contact: mailto:test@example.invalid\nExpires: 2999-01-01T00:00:00Z\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("manifest-chain.toml"),
+            "generation = 1\nprev = \"0000000000000000000000000000000000000000000000000000000000000000\"\ncommit = \"null\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"nightly-2026-12-21\"\n",
         )
         .unwrap();
         root

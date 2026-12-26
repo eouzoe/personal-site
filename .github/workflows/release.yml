@@ -26,7 +26,7 @@ jobs:
           cargo build --release --offline
           ./target/release/site
           ./target/release/site check --unsigned-ok
-          ./target/release/site changelog > release-notes.md
+          git log --pretty=format:'- %s' > release-notes.md
           tar -czf dist.tar.gz dist
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
         with:

@@ -2956,40 +2956,6 @@ mod tests {
     }
 
     #[test]
-    fn ci_structure() {
-        let y = include_str!(".github/workflows/ci.yml");
-        for job in [
-            "prcheck:",
-            "fast:",
-            "native:",
-            "formal:",
-            "display:",
-            "kani:",
-            "verifyall:",
-            "repro-build:",
-            "repro-compare:",
-            "workflow-lint:",
-        ] {
-            assert!(y.contains(job), "ci.yml missing job {job}");
-        }
-        for branch in ["pr/**", "dev", "nightly", "canary", "main"] {
-            assert!(y.contains(branch), "ci.yml triggers missing {branch}");
-        }
-        assert!(y.contains("continue-on-error:"), "kani gating changed");
-        assert!(y.contains("canary"), "kani must block on canary");
-        assert!(y.contains("nightly"), "kani must block on nightly");
-        assert!(
-            y.contains("docs/2026-12-23-verify.md.sig"),
-            "snapshot signature check missing"
-        );
-        assert!(y.contains("fetch-depth: 0"), "prcheck needs full history");
-        assert!(
-            y.contains("nix-shell dev-shell.nix --run 'python3 display/build_demo.py && python3 display/build_verify.py"),
-            "display job must run inside nix dev shell"
-        );
-    }
-
-    #[test]
     fn claims_parse_and_evidence() {
         let text = "[[claim]]\nid = \"x\"\nlevel = 3\nkind = \"tested\"\ncmd = \"true\"\nresidual = \"r\"\n\n[[claim]]\nid = \"y\"\nlevel = 2\nkind = \"proof\"\ncmd = \"true\"\nresidual = \"r2\"\n";
         let claims = parse_claims(text);

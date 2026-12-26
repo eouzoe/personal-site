@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, pkgs, ... }:
 {
   virtualisation.vmVariant.virtualisation = {
     useNixStoreImage = true;
@@ -7,7 +7,7 @@
     cores = 1;
   };
 
-  environment.systemPackages = [ (import ./site-package.nix) ];
+  environment.systemPackages = [ (import ./site-package.nix { system = pkgs.stdenv.hostPlatform.system; }) ];
 
   users.users.guest = {
     isNormalUser = true;

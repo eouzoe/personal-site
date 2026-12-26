@@ -105,3 +105,44 @@ impl Runtime {
 
 #[wasm_bindgen(start)]
 pub fn start() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_viewport_rejected() {
+        let mut r = Runtime::new(100_000, 100_000);
+        assert_eq!(r.expand_rows(0, 0, 10), 0);
+        assert!(r.fb_rows(0, 10).is_empty());
+    }
+
+    #[test]
+    fn truncated_rle_decodes_partial_page() {
+        let mut r = Runtime::new(4, 2);
+        let n = r.load_page_rle(&[3, 1, 2], 4, 2);
+        assert_eq!(n, 2);
+        let m = r.load_page_rle(&[9, 9, 9], 4, 2);
+        assert_eq!(m, 2);
+    }
+
+    #[test]
+    fn expand_rows_clamps_and_fills_out_of_range() {
+        let mut r = Runtime::new(2, 2);
+        assert_eq!(r.load_page_rle(&[4, 7, 7, 7, 7], 2, 2), 4);
+        let n = r.expand_rows(-1, 0, 100);
+        assert_eq!(n, 4);
+        let fb = r.fb_rows(0, 2);
+        assert_eq!(&fb[0..4], &[20, 32, 28, 255]);
+        assert_eq!(r.pixels_expanded(), 4);
+    }
+
+    #[test]
+    fn palette_set_and_rotate_bounded() {
+        let mut r = Runtime::new(1, 1);
+        r.set_palette(&[9u8; 5000]);
+        r.rotate_palette();
+        assert_eq!(r.load_page_rle(&[1, 255], 1, 1), 1);
+        assert_eq!(r.expand_rows(0, 0, 1), 1);
+    }
+}

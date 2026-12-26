@@ -12,7 +12,7 @@
 | 部署平台忽略 `_headers` | 部署閘門 `verify-deploy.py`（已實作，部署後執行） | 目前無部署，CSP/HSTS 僅為檔案層宣稱；`_headers` 僅 Cloudflare Pages／Netlify 等平台解析，其他平台（GitHub Pages 等）會靜默丟棄所有標頭，換平台必須先用該閘門實測 |
 | 舊版重放（rollback） | 無（設計限制） | 簽章只綁內容、不綁序號或時間；能同時替換 dist＋sig 者可重放任何舊合法版本。瀏覽器端無可信的單調參照，靠簽章本身無法防。接受殘餘：部署流程以 `verify-deploy.py` 將線上 SHA 對到本機剛簽署的 dist 才算部署完成，歷史版本由 git tag 保存；內容本身無時效敏感資訊 |
 | 解析器／渲染器對敵意輸入 panic | 大小與行數上限、checked_add 配置器、CJK／段落邊界測試 | 無系統性 fuzz；`md_to_html` 對任意輸入的良構性未證明 |
-| 私鑰外洩 | 私鑰不入庫、`allowed-signers` 釘選 | 單金鑰仍為主要殘餘。生命週期：私鑰離線保存（本機 `~/.config/personal-site/`、0600、不進任何版控與雲端同步）；輪替＝產生新金鑰對→`allowed-signers` 加入新 principal 行→以新鑰重簽並部署→確認線上驗證通過後移除舊行；撤銷＝立刻移除該行並以新鑰重簽部署（舊版 dist 仍可用舊鑰驗證，撤銷只向前生效）；WASM 內釘選公鑰須與 `allowed-signers` 同步更新（`wasm_pinned_pubkey_matches_allowed_signers` 測試保證一致）；雙金鑰並行與備援金鑰未建置；歷史 commit 若含私鑰需視為已洩（目前查無） |
+| 私鑰外洩 | 私鑰不入庫、`allowed-signers` 釘選 | 單金鑰仍為主要殘餘。生命週期：私鑰離線保存（本機 `~/.config/personal-site/`、0600、不進任何版控與雲端同步）；輪替＝產生新金鑰對→`allowed-signers` 加入新 principal 行→以新鑰重簽並部署→確認線上驗證通過後移除舊行；撤銷＝立刻移除該行並以新鑰重簽部署（舊版 dist 仍可用舊鑰驗證，撤銷只向前生效）；WASM 內釘選公鑰須與 `allowed-signers` 同步更新（`wasm_pinned_pubkey_matches_allowed_signers` 測試保證一致）；雙金鑰並行與備援金鑰未建置；歷史 commit 若含私鑰需視為已洩（目前查無）。發布流程：本機 build＋sign＋next-chain 後將 dist.tar.gz 上傳為該 tag 的 draft release 附件並以 SSH 格式簽署 tag（git tag -s），CI 驗 tag 簽章、下載附件、跑完整簽章 check 與 generation 對 LEDGER 單調性，通過才解除 draft 並附 SBOM/provenance；unsigned dist 不經 CI 發布 |
 | 瀏覽器端攻擊（點擊劫持、MIME 嗅探） | `frame-ancestors 'none'`、`nosniff`、CORP（_headers 層） | 平台不套用標頭時失效（同部署行） |
 | 審計者／維護者被假宣稱誤導 | 宣稱契約（`claims.toml` 每條綁 evidence 指令＋期望 exit code，`./site claimcheck` 執行核對；指令字串唯一定義在 claims.toml，其他 job 跑其超集閘門）、dist 篡改矩陣（mutation ledger）、nightly cargo-mutants 基線 | claimcheck 的 cmd 切分以空白為界，不支援引號參數；超集 job 與 claim 指令的涵蓋關係靠 claimcheck 本身驗證 |
 

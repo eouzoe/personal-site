@@ -3,13 +3,13 @@
 ## 分層（由內到外）
 
 1. **政策層（policy.ncl，規劃中）**：標籤／屬性 allowlist、slug 文法、URL 形式、header 集合、預算、設計 token。以 Nickel contracts 強制形狀，匯出 JSON 供生成器消費。唯一可手寫的政策來源。
-2. **生成層**：由 policy.ncl 的匯出與 Lean 證明產出 Rust 常數表、差分向量、README 宣稱表；比對測試保證生成物與版控一致（模式同 `gen_verify.py` 的生成＋`--check`）。
+2. **生成層**：由 policy.ncl 的匯出與 Lean 證明產出 Rust 常數表、差分向量；比對測試保證生成物與版控一致（模式同 `gen_verify.py` 的生成＋`--check`）。宣稱表由 `./site claims` 輸出至 stdout，不寫入 README（README 為空檔）。
 3. **渲染層**：`main.rs` 的 markdown→HTML（先逸出再白名單重引入）、`display-build` 的光柵排版。
-4. **檢查層**：`check_inner`（掃描器、連結解析、完整性雙射）、`./site claims`（規劃中：讀 claims.toml 逐條重跑命令，宣稱等級 > 證據等級即 exit 1）。
+4. **檢查層**：`check_inner`（掃描器、連結解析、完整性雙射）、`./site claims`（已實作：讀 claims.toml 逐條重跑命令，宣稱等級 > 證據等級即 exit 1）。
 5. **證明層**：Lean（esc/url/slug/RLE 模型＋公理釘選）、Verus（esc_char 生成檔）、Kani（esc_char 表、slug 政策）。
-6. **發行層**：Nix CA derivation（內容身分）、`verify-all`（全鏈報告＋簽名）、`verify-deploy.py`（規劃中：線上標頭與簽章核對）。
+6. **發行層**：Nix CA derivation（內容身分）、`verify-all`（全鏈報告＋簽名）、`verify-deploy.py`（已實作：線上標頭與簽章核對）。
 
-文件分層：`docs/` 只放帶日期或主題的決策與快照（design-system、threat-model、本檔、verify 報告）；活的宣稱在 README 矩陣；工單在 `orders/plan/`。
+文件分層：`docs/` 只放帶日期或主題的決策與快照（design-system、threat-model、本檔、verify 報告）；活的宣稱在 `claims.toml`＋`./site claims` 輸出（不寫入 README）。
 
 ## 真相源格式決策（2026-12-23 修訂，查證後）
 
@@ -24,11 +24,11 @@ TOML 僅保留給工具鏈與工單等非政策設定，不再是政策真相源
 
 ## 下一級工程（工單 002，依序）
 
-1. **突變分數**：以 Rust 測試內的 dist 突變矩陣（現有 9 案例起步）輸出 mutation score，納入 verify-all；check 從「形狀檢查」升級為可量化分數。
-2. **掃描器狀態機證明**：`scan_html` 已抽為純函數並有表驅動單元測試（14 案例）＋端到端篡改矩陣；Lean WellFormed 文法證明仍待做（接受 ⟹ 無 script／handler／註解、屬性 ⊆ allowlist）。
+1. **突變分數**：以 Rust 測試內的 dist 突變矩陣（53 案例，`mutation_ledger_rejects_generated_cases` 斷言 ≥50）輸出 mutation score，納入 verify-all；check 從「形狀檢查」升級為可量化分數。
+2. **掃描器狀態機證明**：`scan_html` 已抽為純函數並有表驅動單元測試（15 案例）＋端到端篡改矩陣；Lean WellFormed 文法證明仍待做（接受 ⟹ 無 script／handler／註解、屬性 ⊆ allowlist）。
 3. **resolve_href containment（已完成 2026-12-23）**：Lean 證 `resolveSegs_no_dotdot`／`resolvePath_sound`（結果段落永不含 `..`），並以 11,718 筆窮舉差分向量綁定 Rust 實作。urlOk true 集合的 iff 分類定理仍待做（同為下項）。
 4. **RLE 有界證明（已完成）**：Kani harness `rle_decode_bounded` 實跑 SUCCESSFUL；隨機往返＋任意位元組解碼不 panic 的屬性測試在 display-core。Lean RLE roundtrip 模型與 Rust 語意差異（fuel vs dst 長度、encode 歸屬 display-build）仍待在宣稱矩陣註明或刪除。
-5. **claims engine**：`claims.toml`（每條：id、level、command）＋`./site claims` 執行並核對等級；README 表由它輸出。
+5. **claims engine（已完成）**：`claims.toml`（每條：id、level、command、expires）＋`./site claims` 執行並核對等級；輸出至 stdout，不寫入 README。
 6. **policy.ncl 生成鏈**：政策常數抽出，生成 Lean／Rust／README 片段，比對測試防漂移。
 
 ## 簽名 VM（oikos 借用：已評估、未接入）

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
 
@@ -50,7 +52,9 @@ pub fn fold_proof(leaf: &[u8; 32], proof: &str, root: &[u8; 32]) -> bool {
         if entry == "U" {
             continue;
         }
-        let (side, hexpart) = entry.split_at(1);
+        let Some((side, hexpart)) = entry.split_at_checked(1) else {
+            return false;
+        };
         let Some(sib) = hex_decode(hexpart) else {
             return false;
         };
@@ -142,6 +146,14 @@ mod tests {
         let proof = format!("R{}", hex32(&sib));
         assert!(fold_proof(&leaf, &proof, &root));
         assert!(!fold_proof(&leaf, &format!("L{}", hex32(&sib)), &root));
+    }
+
+    #[test]
+    fn malformed_proof_entries_rejected() {
+        let leaf = sha256(b"leaf");
+        for bad in [",", "R", "é00", ",,", "Rzz"] {
+            assert!(!fold_proof(&leaf, bad, &leaf), "proof {bad:?}");
+        }
     }
 
     #[test]

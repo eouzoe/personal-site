@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use wasm_bindgen::prelude::*;
 
 const MAX_PIXELS: usize = 16_777_216;

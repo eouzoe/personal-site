@@ -4,7 +4,7 @@
 
 | 威脅 | 防線 | 殘餘風險 |
 |---|---|---|
-| 文章內容含惡意 HTML／script | esc 先逸出再白名單重引入；check 拒 script 標籤與 `on*` 屬性；產出 CSP `script-src 'none'`；md 渲染器有種子 fuzz 不變量測試（2000 案例：無 script/handler/協定相對連結、輸出標籤皆在白名單） | 解析器本身的未知誤差（無覆蓋率引導 fuzz，見工單 002） |
+| 文章內容含惡意 HTML／script | esc 先逸出再白名單重引入；check 拒 script 標籤與 `on*` 屬性；產出 CSP `script-src 'none'`；md 渲染器有種子 fuzz 不變量測試（2000 案例：無 script/handler/協定相對連結、輸出標籤皆在白名單）。唯一例外 `verify.html`：check 跳過其掃描，因為它是全站唯一含 WASM 的頁面，靠頁內 Merkle proof＋釘選於 WASM 的簽章公鑰驗根（伺服器竄改該頁時，proof 與簽章皆無法自洽；其 `_headers` 區塊另有專用 CSP） | 解析器本身的未知誤差（無覆蓋率引導 fuzz，見工單 002） |
 | 連結穿越（`../../`、admin 路徑） | url_ok 政策＋resolve_href 根目錄下界＋目標存在性；`<link>` 只能指向唯一的站內 CSS | 外部 https 連結只驗 host 形狀（政策明示） |
 | dist 被竄改（加頁、刪頁、改字） | SHA256SUMS＋Ed25519 簽名＋EXPECTED 雙射＋check 重算比對；sign 前先刪舊 `.sig` 並跑結構檢查（ssh-keygen 對既有 `.sig` 的覆寫提示在非互動 stdin 下會靜默 exit 0 不寫檔，2026-12-23 實測根因） | 簽署私鑰外洩（輪替程序未文件化，見下）；`--unsigned-ok` 路徑不驗簽（顯式旗標） |
 | 建置環境漂移（日期、路徑、工具鏈） | 日期嚴格 YYYY-MM-DD 強制、CA derivation、工具鏈單一真相＋日期全等斷言 | 尚未在 GitHub CI 實跑（待推送驗證） |

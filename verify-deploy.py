@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import json
 import pathlib
 import re
 import subprocess
@@ -49,6 +50,24 @@ def main():
     root_sig, _ = fetch(base, "/MERKLE_ROOT.sig")
     signers, _ = fetch(base, "/allowed-signers")
     expected, _ = fetch(base, "/EXPECTED")
+    manifest_raw, _ = fetch(base, "/MANIFEST.json")
+    principal = signers.decode().split()[0]
+    min_generation = 0
+    for arg in sys.argv[2:]:
+        if arg.startswith("--min-generation="):
+            min_generation = int(arg.split("=", 1)[1])
+    try:
+        manifest = json.loads(manifest_raw)
+        check(
+            int(manifest.get("generation", 0)) >= min_generation,
+            f"manifest generation {manifest.get('generation')} >= {min_generation} (anti-rollback)",
+        )
+        check(
+            len(manifest.get("prev", "")) == 64,
+            "manifest prev hash present",
+        )
+    except (ValueError, TypeError):
+        check(False, "MANIFEST.json parses")
 
     tmp = pathlib.Path("/tmp/verify-deploy-check")
     tmp.mkdir(exist_ok=True)
@@ -59,7 +78,7 @@ def main():
     (tmp / "allowed-signers").write_bytes(signers)
     for name in ("SHA256SUMS", "MERKLE_ROOT"):
         r = subprocess.run(
-            ["ssh-keygen", "-Y", "verify", "-f", str(tmp / "allowed-signers"), "-I", "site-maintainer", "-n", "site", "-s", str(tmp / f"{name}.sig")],
+            ["ssh-keygen", "-Y", "verify", "-f", str(tmp / "allowed-signers"), "-I", principal, "-n", "site", "-s", str(tmp / f"{name}.sig")],
             input=(tmp / name).read_bytes(),
             capture_output=True,
         )
@@ -84,6 +103,7 @@ def main():
             leaves[path] = sha256(strip_proof(data.decode()).encode())
         else:
             leaves[path] = sha256(data)
+    leaves.pop("MANIFEST.json", None)
     ordered = sorted(leaves)
     level = [leaves[p] for p in ordered]
     while len(level) > 1:

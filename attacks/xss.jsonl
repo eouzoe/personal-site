@@ -1,0 +1,40 @@
+{"input": "<script>alert(1)</script>"}
+{"input": "**<script>alert(1)</script>**"}
+{"input": "[click](javascript:alert(1))"}
+{"input": "[click](JaVaScRiPt:alert(1))"}
+{"input": "[click](java\tscript:alert(1))"}
+{"input": "[click](&#106;avascript:alert(1))"}
+{"input": "<img src=x onerror=alert(1)>"}
+{"input": "[a](https://example.com\" onclick=\"alert(1))"}
+{"input": "`<script>alert(1)</script>`"}
+{"input": "```\n<script>alert(1)</script>\n```"}
+{"input": "<svg onload=alert(1)>"}
+{"input": "<math><mtext><script>alert(1)</script></mtext></math>"}
+{"input": "<<script>script>alert(1)<</script>/script>"}
+{"input": "<a href=\"javas&#x09;cript:alert(1)\">x</a>"}
+{"input": "[x](vbscript:msgbox(1))"}
+{"input": "[x](data:text/html,<script>alert(1)</script>)"}
+{"input": "[x](//evil.example/phish)"}
+{"input": "[x](/\\evil.example)"}
+{"input": "**a**<iframe src=\"https://evil.example\"></iframe>"}
+{"input": "<details open ontoggle=alert(1)>x</details>"}
+{"input": "<select><style></select><img src=x onerror=alert(1)>"}
+{"input": "<body background=\"javascript:alert(1)\">"}
+{"input": "[x](https://example.com/%0ajavascript:alert(1))"}
+{"input": "![alt](x\" onerror=\"alert(1))"}
+{"input": "<form><button formaction=\"javascript:alert(1)\">x</button></form>"}
+{"input": "<isindex formaction=\"javascript:alert(1)\">"}
+{"input": "<object data=\"data:text/html,<script>alert(1)\"></object>"}
+{"input": "<embed src=\"data:text/html,<script>alert(1)\">"}
+{"input": "<a href=\"javas&#x0A;cript:alert(1)\">x</a>"}
+{"input": "[x]( httPS://example.com )"}
+{"input": "[x](https:example.com)"}
+{"input": "[x](https:/\\evil.example)"}
+{"input": "*<script>*alert(1)*</script>*"}
+{"input": "__<script>alert(1)</script>__"}
+{"input": "# <script>alert(1)</script>"}
+{"input": "> <script>alert(1)</script>"}
+{"input": "- [a](javascript:alert(1))"}
+{"input": "a\"b<c>d\"e"}
+{"input": "'\"<script>alert(1)</script>'\""}
+{"input": "<script\u0000>alert(1)</script>"}

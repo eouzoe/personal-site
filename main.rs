@@ -158,8 +158,32 @@ fn url_ok(u: &str) -> bool {
         return false;
     }
     if let Some(rest) = u.strip_prefix("https://") {
-        let host = rest.split('/').next().unwrap_or("");
-        return !host.is_empty() && !host.contains('@') && !host.contains(char::is_whitespace);
+        let hostport = rest.split('/').next().unwrap_or("");
+        if hostport.is_empty() || hostport.contains('@') {
+            return false;
+        }
+        let (host, port) = match hostport.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (hostport, None),
+        };
+        if let Some(p) = port {
+            if p.is_empty()
+                || !p.bytes().all(|b| b.is_ascii_digit())
+                || p.parse::<u32>().map(|n| n > 65535).unwrap_or(true)
+            {
+                return false;
+            }
+        }
+        return !host.is_empty()
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            });
     }
     let mut parts = u.splitn(2, '#');
     let path = parts.next().unwrap_or("");
@@ -2609,6 +2633,99 @@ fn pr_lane(category: &str, files: &[&str], breaking: bool) -> &'static str {
     "feature"
 }
 
+fn json_input(line: &str) -> Option<String> {
+    let key = "\"input\":";
+    let start = line.find(key)? + key.len();
+    let rest = line[start..].trim_start();
+    let mut out = String::new();
+    let mut chars = rest.strip_prefix('"')?.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    let mut v = u32::from_str_radix(&hex, 16).ok()?;
+                    if (0xD800..0xDC00).contains(&v) {
+                        let save: Vec<char> = chars.clone().collect();
+                        let _ = save;
+                        let mut it = chars.clone();
+                        if it.next() == Some('\\') && it.next() == Some('u') {
+                            let hex2: String = it.by_ref().take(4).collect();
+                            if let Ok(lo) = u32::from_str_radix(&hex2, 16) {
+                                if (0xDC00..0xE000).contains(&lo) {
+                                    v = 0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00);
+                                    let consumed = 6 + hex2.len();
+                                    chars = rest[1 + out.len() + consumed..].chars();
+                                }
+                            }
+                        }
+                    }
+                    out.push(char::from_u32(v).unwrap_or('\u{FFFD}'));
+                }
+                _ => return None,
+            },
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+fn run_attacks_cmd() -> ! {
+    let dir = Path::new("attacks");
+    let mut total = 0usize;
+    let mut blocked = 0usize;
+    let existing: HashSet<String> = ["index.html".to_string()].into_iter().collect();
+    for name in ["xss.jsonl", "url.jsonl", "path.jsonl", "unicode.jsonl"] {
+        let path = dir.join(name);
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let (mut cat_total, mut cat_blocked) = (0usize, 0usize);
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let Some(input) = json_input(line) else {
+                continue;
+            };
+            cat_total += 1;
+            let ok = match name {
+                "xss.jsonl" => {
+                    let rendered = md_to_html(&input);
+                    let doc = format!("<html><head></head><body>{rendered}</body></html>");
+                    scan_html("index.html", &doc, &existing, &None, None).is_empty()
+                }
+                "url.jsonl" => !url_ok(&input),
+                "path.jsonl" => match resolve_path("a/b/c.html", &input) {
+                    None => true,
+                    Some(r) => !r.starts_with("../") && !r.starts_with('/'),
+                },
+                _ => {
+                    let e = esc(&input);
+                    !e.contains('<') && !e.contains('>') && !e.contains('"') && !e.contains('\'')
+                }
+            };
+            if ok {
+                cat_blocked += 1;
+            } else {
+                eprintln!("UNBLOCKED {name}: {input:?}");
+            }
+        }
+        println!("{name}: {cat_blocked}/{cat_total} blocked");
+        total += cat_total;
+        blocked += cat_blocked;
+    }
+    println!("attacks: {blocked}/{total} blocked");
+    exit(if blocked == total && total > 0 { 0 } else { 1 });
+}
+
 #[cfg_attr(mutants, mutants::skip)]
 fn main() {
     let root = env::current_dir().unwrap();
@@ -2616,6 +2733,7 @@ fn main() {
         Some("prcheck") => prcheck(env::args().nth(2).as_deref().unwrap_or("main")),
         Some("claimcheck") => claimcheck_cmd(&env::args().skip(2).collect::<Vec<_>>()),
         Some("verify-url") => verify_url_cmd(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("run-attacks") => run_attacks_cmd(),
         Some("next-chain") => next_chain_cmd(&root),
         Some("check") => check(&root, env::args().any(|a| a == "--unsigned-ok")),
         Some("sign") => sign(&root),

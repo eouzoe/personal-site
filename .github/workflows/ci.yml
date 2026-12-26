@@ -224,6 +224,17 @@ jobs:
           name: mutants-out
           path: mutants.out
           if-no-files-found: ignore
+  audit:
+    needs: prcheck
+    if: github.ref_name == 'nightly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked cargo-audit --version 0.22.1
+      - run: cargo audit --file Cargo.lock && cargo audit --file display/Cargo.lock
   claims:
     if: github.ref_name == 'nightly' || github.ref_name == 'canary' || github.ref_name == 'main'
     runs-on: ubuntu-latest

@@ -26,27 +26,56 @@ export function verify_page(html, proof, root_hex) {
 }
 
 /**
- * @param {string} pubkey_hex
+ * @param {string} html
+ * @param {string} proof
  * @param {string} root_hex
+ * @param {string} signed_hex
  * @param {string} sig_hex
  * @returns {boolean}
  */
-export function verify_root(pubkey_hex, root_hex, sig_hex) {
-    let ptr0, len0, ptr1, len1, ptr2, len2;
+export function verify_page_anchored(html, proof, root_hex, signed_hex, sig_hex) {
+    let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
     try {
-        ptr0 = passStringToWasm0(pubkey_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        ptr0 = passStringToWasm0(html, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         len0 = WASM_VECTOR_LEN;
-        ptr1 = passStringToWasm0(root_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        ptr1 = passStringToWasm0(proof, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         len1 = WASM_VECTOR_LEN;
-        ptr2 = passStringToWasm0(sig_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        ptr2 = passStringToWasm0(root_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         len2 = WASM_VECTOR_LEN;
+        ptr3 = passStringToWasm0(signed_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        len3 = WASM_VECTOR_LEN;
+        ptr4 = passStringToWasm0(sig_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        len4 = WASM_VECTOR_LEN;
     } catch (e) {
+        if (ptr4) { wasm.__wbindgen_export3(ptr4, len4 * 1, 1); }
+        if (ptr3) { wasm.__wbindgen_export3(ptr3, len3 * 1, 1); }
         if (ptr2) { wasm.__wbindgen_export3(ptr2, len2 * 1, 1); }
         if (ptr1) { wasm.__wbindgen_export3(ptr1, len1 * 1, 1); }
         if (ptr0) { wasm.__wbindgen_export3(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.verify_root(ptr0, len0, ptr1, len1, ptr2, len2);
+    const ret = wasm.verify_page_anchored(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4);
+    return ret !== 0;
+}
+
+/**
+ * @param {string} signed_hex
+ * @param {string} sig_hex
+ * @returns {boolean}
+ */
+export function verify_root(signed_hex, sig_hex) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passStringToWasm0(signed_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(sig_hex, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_export3(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_export3(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.verify_root(ptr0, len0, ptr1, len1);
     return ret !== 0;
 }
 function __wbg_get_imports() {

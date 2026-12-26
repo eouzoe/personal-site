@@ -213,7 +213,16 @@ jobs:
         with:
           extra-conf: experimental-features = nix-command flakes ca-derivations
       - run: rustup toolchain install nightly-2026-12-21 && cargo install --locked cargo-mutants --version 27.1.0
-      - run: cargo mutants --timeout 30 --output mutants.out
+      - run: |
+          cat > /tmp/rustc-wrapper.sh <<'EOS'
+          #!/bin/sh
+          rm -rf "${CARGO_TARGET_DIR:-target}"/debug/.fingerprint/personal-site-*
+          exec "$@"
+          EOS
+          chmod +x /tmp/rustc-wrapper.sh
+      - env:
+          RUSTC_WRAPPER: /tmp/rustc-wrapper.sh
+        run: cargo mutants --in-place --timeout 30 --output mutants.out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

@@ -211,19 +211,13 @@ jobs:
           cat > /tmp/cargo-shim/cargo <<EOS
           #!/bin/sh
           T="\${CARGO_TARGET_DIR:-target}"
-          rm -rf "\$T"/debug/.fingerprint/personal-site-* "\$T"/debug/build/personal-site "\$T"/debug/deps/personal_site-* "\$T"/debug/deps/libpersonal_site-*
-          echo invoked >> /tmp/shim.log
+          rm -rf "\$T"/debug/.fingerprint/personal-site-* "\$T"/debug/build/personal-site "\$T"/debug/build/personal-site-* "\$T"/debug/deps/personal_site-* "\$T"/debug/deps/libpersonal_site-*
           exec "$(command -v cargo)" "\$@"
           EOS
           chmod +x /tmp/cargo-shim/cargo
-          echo /tmp/cargo-shim >> "$GITHUB_PATH"
-      - run: |
-          which cargo
-          cargo --version
-          echo target/debug/.fingerprint/personal-site-* target/debug/build/personal-site*
-      - run: cargo mutants --in-place --timeout 30 --output mutants.out
-      - if: always()
-        run: wc -l /tmp/shim.log 2>/dev/null; echo target/debug/build/personal-site* target/debug/.fingerprint/personal-site-*
+      - env:
+          CARGO: /tmp/cargo-shim/cargo
+        run: cargo-mutants mutants --in-place --timeout 30 --output mutants.out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

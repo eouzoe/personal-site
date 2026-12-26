@@ -717,7 +717,7 @@ const VERIFY_TEMPLATE: &str = r#"<!DOCTYPE html>
 <p>此頁是全站唯一含 WASM 的頁面。其餘頁面零 JS。</p>
 <p id="r">驗證中…</p>
 <script type="module">
-import init, { verify_page, verify_root } from "./verify-pkg/verify_wasm.js";
+import init, { verify_page_anchored } from "./verify-pkg/verify_wasm.js";
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const unb64 = (t) => Uint8Array.from(atob(t.replace(/\\s/g, "")), (c) => c.charCodeAt(0));
 const out = document.getElementById("r");
@@ -728,8 +728,6 @@ try {
   const rootText = await (await fetch("MERKLE_ROOT")).text(); const root = rootText.trim();
   const sigText = await (await fetch("MERKLE_ROOT.sig")).text();
   const sigBlob = unb64(sigText.split("\n").filter((x) => x && !x.startsWith("-----")).join(""));
-  const signers = (await (await fetch("allowed-signers")).text()).trim().split(/\s+/);
-  const pkBlob = unb64(signers[3]);
   const enc = new TextEncoder();
   const wi = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
   const ws = (b) => { const o = new Uint8Array(4 + b.length); o.set(wi(b.length)); o.set(b, 4); return o; };
@@ -738,11 +736,10 @@ try {
   const blob = parts.reduce((a, b) => a + b.length, 0);
   const signed = new Uint8Array(blob); let off = 0;
   for (const part of parts) { signed.set(part, off); off += part.length; }
-  const okRoot = verify_root(hex(pkBlob.slice(-32)), hex(signed), hex(sigBlob.slice(-64)));
-  const okPage = verify_page(html, proof, root);
-  out.textContent = okRoot && okPage
-    ? "本頁已被簽章根涵蓋，且由你的瀏覽器本地驗證（Ed25519 簽章與 Merkle proof 皆通過）。"
-    : "驗證失敗：根簽章=" + okRoot + " 本頁 proof=" + okPage;
+  const ok = verify_page_anchored(html, proof, root, hex(signed), hex(sigBlob.slice(-64)));
+  out.textContent = ok
+    ? "本頁已被簽章根涵蓋，且由你的瀏覽器本地驗證（Ed25519 簽章與 Merkle proof 皆通過，公鑰釘選於 WASM 內）。"
+    : "驗證失敗：簽章或 proof 未通過。";
 } catch (e) {
   out.textContent = "驗證錯誤：" + (e && e.stack ? e.stack : e);
 }
@@ -2283,6 +2280,47 @@ mod tests {
         for bad in [",", "R", "é00", ",,", "Rzz"] {
             assert!(!merkle_verify(&leaf, bad, &leaf), "proof {bad:?}");
         }
+    }
+
+    #[test]
+    #[cfg(not(miri))]
+    fn wasm_pinned_pubkey_matches_allowed_signers() {
+        fn val(c: u8) -> u32 {
+            match c {
+                b'A'..=b'Z' => (c - b'A') as u32,
+                b'a'..=b'z' => (c - b'a' + 26) as u32,
+                b'0'..=b'9' => (c - b'0' + 52) as u32,
+                b'+' => 62,
+                b'/' => 63,
+                _ => 0,
+            }
+        }
+        let signers = std::fs::read_to_string("allowed-signers").expect("allowed-signers");
+        let blob_b64 = signers.split_whitespace().nth(3).expect("pubkey field");
+        let mut blob: Vec<u8> = Vec::new();
+        let b = blob_b64.as_bytes();
+        for chunk in b.chunks(4) {
+            let mut acc = 0u32;
+            for &c in chunk {
+                acc = (acc << 6) | val(c);
+            }
+            acc <<= 6 * (4 - chunk.len());
+            let nbytes = chunk
+                .iter()
+                .filter(|&&c| c != b'=')
+                .count()
+                .saturating_mul(6)
+                / 8;
+            for i in 0..nbytes {
+                blob.push((acc >> (16 - 8 * (i as u32))) as u8);
+            }
+        }
+        let pin_hex = hex(&blob[blob.len() - 32..]);
+        let lib = std::fs::read_to_string("display/verify-wasm/src/lib.rs").expect("lib.rs");
+        assert!(
+            lib.contains(&format!("\"{pin_hex}\"")),
+            "pinned pubkey in verify-wasm must match allowed-signers"
+        );
     }
 
     #[test]

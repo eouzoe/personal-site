@@ -6,6 +6,7 @@
 
 - 宣稱與殘餘風險登記：`claims.toml`
 - 威脅模型：`docs/threat-model.md`
+- 設計原則：`docs/design.md`
 - 建置、驗證與部署閘門定義：`.github/workflows/ci.yml`（本機驗證即跑其中各 job 的命令；無第二份清單）
 - 工具鏈版本：`rust-toolchain.toml` 與 `pkgs.nix`（含一致性斷言）
 - 簽署信任錨：`allowed-signers`（WASM 內釘選公鑰須與之同步，測試保證）

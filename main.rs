@@ -635,7 +635,9 @@ fn merkle_verify(leaf: &[u8; 32], proof: &str, root: &[u8; 32]) -> bool {
         if entry == "U" {
             continue;
         }
-        let (side, hexpart) = entry.split_at(1);
+        let Some((side, hexpart)) = entry.split_at_checked(1) else {
+            return false;
+        };
         let Some(sib_bytes) = hex_decode(hexpart) else {
             return false;
         };
@@ -1196,12 +1198,8 @@ fn scan_html(
             break;
         };
         let inner = &after[1..gt];
-        let tag = inner
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('/')
-            .to_lowercase();
+        let raw_tag = inner.split_whitespace().next().unwrap_or("");
+        let tag = raw_tag.trim_end_matches('/').to_lowercase();
         if !allowed_tags.contains(tag.as_str()) {
             errs.push(format!("{rel}: disallowed <{tag}>"));
         }
@@ -1215,7 +1213,7 @@ fn scan_html(
         let mut integrity: Option<String> = None;
         let mut href: Option<String> = None;
         {
-            let s = &inner[tag.len()..];
+            let s = &inner[raw_tag.len()..];
             let b = s.as_bytes();
             let mut seen_attrs: HashSet<&str> = HashSet::new();
             let mut i = 0;
@@ -1925,7 +1923,14 @@ fn prcheck(base: &str) -> ! {
             "prcheck: git diff {base} failed (base ref missing?)"
         ))
     });
-    let files: Vec<&str> = names.lines().filter(|l| !l.is_empty()).collect();
+    let untracked = git_out(&["ls-files", "--others", "--exclude-standard"]).unwrap_or_default();
+    let untracked: Vec<&str> = untracked.lines().filter(|l| !l.is_empty()).collect();
+    let mut files: Vec<&str> = names.lines().filter(|l| !l.is_empty()).collect();
+    for f in &untracked {
+        if !files.contains(f) {
+            files.push(f);
+        }
+    }
     let counted: Vec<&&str> = files.iter().filter(|f| !pr_generated(f)).collect();
     if counted.len() > PR_MAX_FILES {
         errs.push(format!(
@@ -1955,7 +1960,17 @@ fn prcheck(base: &str) -> ! {
             if pr_generated(path) {
                 continue;
             }
-            total += a.parse::<usize>().unwrap_or(0) + d.parse::<usize>().unwrap_or(0);
+            total = total
+                .saturating_add(a.parse::<usize>().unwrap_or(0))
+                .saturating_add(d.parse::<usize>().unwrap_or(0));
+        }
+        for f in &untracked {
+            if pr_generated(f) {
+                continue;
+            }
+            if let Ok(body) = std::fs::read_to_string(f) {
+                total = total.saturating_add(body.lines().count());
+            }
         }
         if total > PR_MAX_LINES {
             errs.push(format!("too many changed lines: {total} > {PR_MAX_LINES}"));
@@ -2065,7 +2080,7 @@ fn parse_claims(text: &str) -> Vec<Claim> {
             .to_string();
         match k.trim() {
             "id" => c.id = val,
-            "level" => c.level = val.parse().unwrap_or(0),
+            "level" => c.level = val.parse().unwrap_or(u32::MAX),
             "kind" => c.kind = val,
             "cmd" => c.cmd = val,
             "residual" => c.residual = val,
@@ -2086,7 +2101,8 @@ fn claim_evidence_level(kind: &str, passed: bool) -> u32 {
     match kind {
         "proof" => 3,
         "tested" => 2,
-        _ => 1,
+        "checked" => 1,
+        _ => 0,
     }
 }
 
@@ -2260,6 +2276,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_proof_entries_rejected() {
+        let leaf = sha256(b"leaf");
+        for bad in [",", "R", "é00", ",,", "Rzz"] {
+            assert!(!merkle_verify(&leaf, bad, &leaf), "proof {bad:?}");
+        }
+    }
 
     #[test]
     fn sha256_vectors() {

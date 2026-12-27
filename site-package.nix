@@ -10,10 +10,9 @@ pkgs.stdenv.mkDerivation {
     root = ./.;
     fileset = pkgs.lib.fileset.unions [
       (pkgs.lib.fileset.fileFilter
-        (f: builtins.elem f.name [ "main.rs" "security.txt" "allowed-signers" "manifest-chain.toml" "rust-toolchain.toml" "claims.toml" "llms.txt" ])
+        (f: builtins.elem f.name [ "main.rs" "security.txt" "allowed-signers" "manifest-chain.toml" "rust-toolchain.toml" "claims.toml" "llms.txt" "profile.toml" ])
         ./.)
       ./content
-      (pkgs.lib.fileset.fileFilter (f: builtins.elem f.name [ "verify_wasm.js" "verify_wasm_bg.wasm" ]) ./display/out/verify-pkg)
       (pkgs.lib.fileset.fileFilter (f: f.name == "esc_char.rs") ./formal)
     ];
   };

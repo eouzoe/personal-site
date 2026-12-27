@@ -11,7 +11,7 @@ const MAX_INPUT: usize = 256 * 1024;
 const MAX_LINES: usize = 10_000;
 const CSS: &str = "body{background:#e8e3d3;color:#14201c;line-height:1.6;font-family:Georgia,'Times New Roman',serif;margin:0}main{max-width:65ch;margin:0 auto;padding:39px 16px 63px}h1{font-size:22px;letter-spacing:.04em;margin:0 0 8px}h2{font-size:17px;margin:28px 0 8px;color:#234034}h3{font-size:15px;margin:20px 0 6px}p,li{font-size:15px}a{color:#1d4e5e}a:visited{color:#5b3a6e}code,pre{font-family:'Courier New',monospace}pre{background:#14201c;color:#e8e3d3;padding:12px;overflow-x:auto;font-size:13px}blockquote{border-left:3px solid #6b5a2e;margin:16px 0;padding:4px 12px;color:#234034}.stamp{display:inline-block;border:1px solid #6b5a2e;color:#6b5a2e;padding:1px 6px;font-size:11px;letter-spacing:.15em}.meta{font-family:'Courier New',monospace;font-size:12px;color:#4a5a52}footer{border-top:3px double #6b5a2e;margin-top:40px;padding-top:12px;font-size:12px}@media print{body{background:#fff}main{max-width:none}}";
 
-const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n  X-Frame-Options: DENY\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n\n/verify.html\n  ! Content-Security-Policy\n  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
+const HEADERS_TEXT: &str = "/*\n  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  Strict-Transport-Security: max-age=63072000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Cross-Origin-Resource-Policy: same-origin\n  X-Frame-Options: DENY\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n\n/__CSS_NAME__\n  Cache-Control: public, max-age=31536000, immutable\n";
 const MAX_ARTICLES: usize = 1000;
 const MAX_PAGE_BYTES: usize = 32 * 1024;
 const MAX_CSS_BYTES: usize = 8 * 1024;
@@ -476,7 +476,7 @@ fn md_to_html(md: &str) -> String {
     out.join("\n")
 }
 
-fn parse_article(path: &Path) -> (String, String, String) {
+fn parse_article(path: &Path) -> (String, String, String, bool) {
     let meta = path
         .symlink_metadata()
         .unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
@@ -505,6 +505,7 @@ fn parse_article(path: &Path) -> (String, String, String) {
         fail(&format!("{}: too many lines", path.display()));
     }
     let (mut title, mut date, mut body) = (String::new(), String::new(), text.as_str());
+    let mut featured = false;
     if let Some(rest) = text.strip_prefix("---\n") {
         let Some(idx) = rest.find("\n---\n") else {
             fail(&format!("{}: unterminated front matter", path.display()))
@@ -514,6 +515,7 @@ fn parse_article(path: &Path) -> (String, String, String) {
                 match k.trim() {
                     "title" => title = v.trim().into(),
                     "date" => date = v.trim().into(),
+                    "featured" => featured = v.trim() == "true",
                     _ => {}
                 }
             }
@@ -526,7 +528,7 @@ fn parse_article(path: &Path) -> (String, String, String) {
             path.display()
         ));
     }
-    (title, date, body.to_string())
+    (title, date, body.to_string(), featured)
 }
 
 fn valid_date(s: &str) -> bool {
@@ -752,84 +754,6 @@ fn leaf_hash(rel: &str, data: &[u8]) -> [u8; 32] {
     }
 }
 
-const VERIFY_TEMPLATE: &str = r#"<!DOCTYPE html>
-<html lang="zh-Hant">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="merkle-proof" content="__PROOF__">
-<title>本頁驗證</title>
-</head>
-<body>
-<main>
-<h1>本頁驗證</h1>
-<p>此頁是全站唯一含 WASM 的頁面。其餘頁面零 JS。本頁的 JS 與 WASM 由同源伺服器提供，不構成信任錨：伺服器被控制時可回傳偽造的驗證程式。信任錨在站外——repo 內的 verifier（`./site verify-url &lt;url&gt;` 或 `nix run .#verify -- &lt;url&gt;`，從 commit 取得程式碼）或離線 `ssh-keygen -Y verify`（見下方手動步驟）。</p>
-<p id="r">驗證中…</p>
-<details>
-<summary>手動驗證（ssh-keygen）</summary>
-<p>下載 dist 後在本頁同目錄執行：<code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s SHA256SUMS.sig &lt; SHA256SUMS</code> 與 <code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s MERKLE_ROOT.sig &lt; MERKLE_ROOT</code>，皆應回報 Good signature。MANIFEST.json 的 generation 為單調序號，prev 鏈結前一版；部署端應拒絕 generation 小於最新標籤的版本。</p>
-</details>
-<script type="module">
-import init, { verify_page_anchored } from "./verify-pkg/verify_wasm.js";
-const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-const unb64 = (t) => Uint8Array.from(atob(t.replace(/\\s/g, "")), (c) => c.charCodeAt(0));
-const out = document.getElementById("r");
-try {
-  await init({ module_or_path: "./verify-pkg/verify_wasm_bg.wasm" });
-  const html = await (await fetch(location.pathname)).text();
-  const proof = html.match(/name="merkle-proof" content="([^"]*)"/)[1];
-  const rootText = await (await fetch("MERKLE_ROOT")).text(); const root = rootText.trim();
-  const sigText = await (await fetch("MERKLE_ROOT.sig")).text();
-  const sigBlob = unb64(sigText.split("\n").filter((x) => x && !x.startsWith("-----")).join(""));
-  const enc = new TextEncoder();
-  const wi = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
-  const ws = (b) => { const o = new Uint8Array(4 + b.length); o.set(wi(b.length)); o.set(b, 4); return o; };
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", enc.encode(rootText)));
-  const parts = [enc.encode("SSHSIG"), ws(enc.encode("site")), ws(new Uint8Array(0)), ws(enc.encode("sha512")), ws(digest)];
-  const blob = parts.reduce((a, b) => a + b.length, 0);
-  const signed = new Uint8Array(blob); let off = 0;
-  for (const part of parts) { signed.set(part, off); off += part.length; }
-  const ok = verify_page_anchored(html, proof, root, hex(signed), hex(sigBlob.slice(-64)));
-  let genText = "generation 未取得";
-  try {
-    const manifest = JSON.parse(await (await fetch("MANIFEST.json")).text());
-    genText = "generation=" + manifest.generation + " commit=" + manifest.source_commit;
-  } catch (e) {}
-  out.textContent = ok
-    ? "本頁已被簽章根涵蓋，且由你的瀏覽器本地驗證（Ed25519 簽章與 Merkle proof 皆通過，公鑰釘選於 WASM 內）。" + genText
-    : "驗證失敗：簽章或 proof 未通過。";
-} catch (e) {
-  out.textContent = "驗證錯誤：" + (e && e.stack ? e.stack : e);
-}
-</script>
-</main>
-</body>
-</html>
-"#;
-
-fn verify_page_html(proof: &str) -> String {
-    VERIFY_TEMPLATE.replace("__PROOF__", proof)
-}
-
-fn proof_page_html(proof: &str, root_hex: &str, root: &Path) -> String {
-    let (generation, _, commit) = chain_state(root);
-    let claims_text = fs::read_to_string(root.join("claims.toml"))
-        .map(|t| parse_claims(&t))
-        .unwrap_or_default();
-    let mut items = String::new();
-    for c in &claims_text {
-        items.push_str(&format!(
-            "<li><strong>{}</strong>（evidence: {})：{}</li>",
-            esc(&c.id),
-            esc(&c.cmd),
-            esc(&c.residual)
-        ));
-    }
-    format!(
-        "<!DOCTYPE html>\n<html lang=\"zh-Hant\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"merkle-proof\" content=\"{proof}\">\n<meta name=\"merkle-root\" content=\"{root_hex}\">\n<title>憑證</title>\n</head>\n<body>\n<main>\n<h1>憑證頁</h1>\n<p>generation={generation} commit={commit} root={root_hex}</p>\n<h2>宣稱登記</h2>\n<ul>{items}</ul>\n<h2>手動驗證</h2>\n<p><code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s SHA256SUMS.sig &lt; SHA256SUMS</code></p>\n<p><code>ssh-keygen -Y verify -f allowed-signers -I site-maintainer -n site -s MERKLE_ROOT.sig &lt; MERKLE_ROOT</code></p>\n<p>或離線執行 repo 內的 verifier：<code>./site verify-url &lt;url&gt;</code>。本頁不構成信任錨，信任錨是 repo commit 中的 verifier 原始碼與站外取得的 allowed-signers。</p>\n</main>\n</body>\n</html>\n"
-    )
-}
-
 fn page(
     title: &str,
     body: &str,
@@ -857,15 +781,13 @@ fn page(
 <body>
 <main>
 {body}
-<footer><span class="stamp">FILE No. {}</span>
-<p class="meta">static text only · hashes in SHA256SUMS{home_link}</p>
+<footer><p class="meta">static text only · hashes in SHA256SUMS{home_link}</p>
 </footer>
 </main>
 </body>
 </html>
 "#,
         esc(title),
-        esc(&slug.to_uppercase())
     )
 }
 
@@ -1020,6 +942,60 @@ fn next_chain_cmd(root: &Path) -> ! {
     exit(0);
 }
 
+fn parse_profile(root: &Path) -> (String, String, Vec<(String, String)>) {
+    let text = fs::read_to_string(root.join("profile.toml"))
+        .unwrap_or_else(|_| fail("profile.toml missing"));
+    let (mut name, mut tagline) = (String::new(), String::new());
+    let mut links: Vec<(String, String)> = Vec::new();
+    let mut cur: Option<(String, String)> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if t == "[[links]]" {
+            if let Some(l) = cur.take() {
+                links.push(l);
+            }
+            cur = Some((String::new(), String::new()));
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else {
+            continue;
+        };
+        let v = v.trim().trim_matches('"').to_string();
+        match (k.trim(), cur.as_mut()) {
+            ("name", None) => name = v,
+            ("tagline", None) => tagline = v,
+            ("label", Some(l)) => l.0 = v,
+            ("url", Some(l)) => l.1 = v,
+            _ => {}
+        }
+    }
+    if let Some(l) = cur.take() {
+        links.push(l);
+    }
+    if name.is_empty() {
+        fail("profile.toml: name missing");
+    }
+    if tagline.is_empty() {
+        fail("profile.toml: tagline missing");
+    }
+    for (label, url) in &links {
+        if label.is_empty() || url.is_empty() {
+            fail("profile.toml: link with empty label or url");
+        }
+        if !url_ok(url) {
+            fail(&format!("profile.toml: link url rejected by policy: {url}"));
+        }
+    }
+    let mut seen: Vec<&(String, String)> = Vec::new();
+    for link in &links {
+        if seen.contains(&link) {
+            fail("profile.toml: duplicate link");
+        }
+        seen.push(link);
+    }
+    (name, tagline, links)
+}
+
 fn build(root: &Path) {
     let final_dist = root.join("dist");
     if final_dist
@@ -1072,7 +1048,7 @@ fn build(root: &Path) {
             fail(&format!("{}: not a regular file", p.display()));
         }
     }
-    let mut articles: Vec<(String, String, String, String)> = Vec::new();
+    let mut articles: Vec<(String, String, String, String, bool)> = Vec::new();
     for path in entries
         .iter()
         .filter(|p| p.extension().map(|e| e == "md").unwrap_or(false))
@@ -1081,18 +1057,19 @@ fn build(root: &Path) {
         if !valid_slug(&slug) {
             fail(&format!("{}: bad slug", path.display()));
         }
-        let (title, date, body) = parse_article(path);
+        let (title, date, body, featured) = parse_article(path);
         let title = if title.is_empty() {
             slug.clone()
         } else {
             title
         };
-        articles.push((slug, title, date, md_to_html(&body)));
+        articles.push((slug, title, date, md_to_html(&body), featured));
     }
     articles.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     let items: String = articles
         .iter()
-        .map(|(s, t, d, _)| {
+        .filter(|a| a.4)
+        .map(|(s, t, d, _, _)| {
             format!(
                 "<li><a href=\"a/{}.html\">{}</a> <span class=\"meta\">{}</span></li>",
                 esc(s),
@@ -1101,10 +1078,18 @@ fn build(root: &Path) {
             )
         })
         .collect();
+    let profile = parse_profile(root);
+    let profile_links: String = profile
+        .2
+        .iter()
+        .map(|(label, url)| format!("<li><a href=\"{}\">{}</a></li>", esc(url), esc(label)))
+        .collect();
     let index_body = format!(
-        "<h1>個人檔案室</h1><p class='meta'>permanent record · text only</p><ul>{items}</ul>"
+        "<h1>{}</h1><p>{}</p><ul>{profile_links}</ul><h2>精選文章</h2><ul>{items}</ul>",
+        esc(&profile.0),
+        esc(&profile.1)
     );
-    for (slug, title, _, body_html) in &articles {
+    for (slug, title, _, body_html, _) in &articles {
         let html = page(title, body_html, slug, "../", &css_name, &sri, "");
         w(
             &dist.join("a").join(format!("{slug}.html")),
@@ -1116,11 +1101,6 @@ fn build(root: &Path) {
         page("個人檔案室", &index_body, "index", "", &css_name, &sri, "").as_bytes(),
     );
     w(&dist.join(&css_name), CSS.as_bytes());
-    w(&dist.join("verify.html"), verify_page_html("").as_bytes());
-    w(
-        &dist.join("proof.html"),
-        proof_page_html("", "", root).as_bytes(),
-    );
     let signers_src = {
         let primary = root.join("allowed-signers");
         if regular_file(&primary) {
@@ -1133,28 +1113,6 @@ fn build(root: &Path) {
     };
     fs::copy(&signers_src, dist.join("allowed-signers"))
         .unwrap_or_else(|e| fail(&format!("allowed-signers copy: {e}")));
-    let vpkg_src = {
-        let primary = root.join("display/out/verify-pkg");
-        if primary.is_dir() {
-            primary
-        } else {
-            env::current_dir()
-                .unwrap_or_else(|_| root.to_path_buf())
-                .join("display/out/verify-pkg")
-        }
-    };
-    let vpkg_dst = dist.join("verify-pkg");
-    mkd(&vpkg_dst);
-    for name in ["verify_wasm.js", "verify_wasm_bg.wasm"] {
-        let src = vpkg_src.join(name);
-        if !regular_file(&src) {
-            fail(&format!(
-                "{} missing; run python3 display/build_verify.py first",
-                src.display()
-            ));
-        }
-        fs::copy(&src, vpkg_dst.join(name)).unwrap_or_else(|e| fail(&format!("copy {name}: {e}")));
-    }
     let wk = dist.join(".well-known");
     mkd(&wk);
     let sec = root.join("security.txt");
@@ -1192,19 +1150,15 @@ fn build(root: &Path) {
     w(&dist.join("MANIFEST.json"), manifest_json(root).as_bytes());
     let mut required_files: Vec<String> = vec![
         "MERKLE_ROOT".into(),
-        "verify.html".into(),
-        "proof.html".into(),
         "llms.txt".into(),
         "allowed-signers".into(),
-        "verify-pkg/verify_wasm.js".into(),
-        "verify-pkg/verify_wasm_bg.wasm".into(),
         "index.html".into(),
         "MANIFEST.json".into(),
         "_headers".into(),
         ".well-known/security.txt".into(),
         css_name.clone(),
     ];
-    for (slug, _, _, _) in &articles {
+    for (slug, _, _, _, _) in &articles {
         required_files.push(format!("a/{slug}.html"));
     }
     required_files.sort();
@@ -1243,7 +1197,7 @@ fn build(root: &Path) {
         &dist.join("MERKLE_ROOT"),
         format!("{}\n", hex(&root_hash)).as_bytes(),
     );
-    for (slug, title, _, body_html) in &articles {
+    for (slug, title, _, body_html, _) in &articles {
         let rel = format!("a/{slug}.html");
         let idx = leaf_rels.iter().position(|r| r == &rel).unwrap();
         let proof = merkle_proof(&levels, idx);
@@ -1266,20 +1220,6 @@ fn build(root: &Path) {
             &proof,
         );
         w(&dist.join("index.html"), html.as_bytes());
-    }
-    {
-        let idx = leaf_rels.iter().position(|r| r == "verify.html").unwrap();
-        let proof = merkle_proof(&levels, idx);
-        w(
-            &dist.join("verify.html"),
-            verify_page_html(&proof).as_bytes(),
-        );
-        let pidx = leaf_rels.iter().position(|r| r == "proof.html").unwrap();
-        let pproof = merkle_proof(&levels, pidx);
-        w(
-            &dist.join("proof.html"),
-            proof_page_html(&pproof, &hex(&root_hash), root).as_bytes(),
-        );
     }
     let mut files = Vec::new();
     walk(&dist, &mut files);
@@ -1662,9 +1602,6 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             }
         };
 
-        if rel == "verify.html" {
-            continue;
-        }
         if text.len() > MAX_PAGE_BYTES {
             errs.push(format!("{rel}: page outside envelope: too large"));
         }
@@ -1820,12 +1757,8 @@ fn check_inner(root: &Path, unsigned_ok: bool) -> Vec<String> {
             || rel == "MERKLE_ROOT.sig"
             || rel == ".well-known/security.txt"
             || rel == "MANIFEST.json"
-            || rel == "verify.html"
-            || rel == "proof.html"
             || rel == "llms.txt"
             || rel == "allowed-signers"
-            || rel == "verify-pkg/verify_wasm.js"
-            || rel == "verify-pkg/verify_wasm_bg.wasm"
             || article_ok
             || css_ok;
         if !allowed {
@@ -2089,8 +2022,6 @@ fn pr_generated(path: &str) -> bool {
             | "formal/date_vectors.txt"
             | "docs/2026-12-23-verify.md"
             | "docs/2026-12-23-verify.md.sig"
-            | "display/out/verify-pkg/verify_wasm.js"
-            | "display/out/verify-pkg/verify_wasm_bg.wasm"
     )
 }
 
@@ -3196,30 +3127,6 @@ mod tests {
     }
 
     #[test]
-    fn headers_verify_block_detaches_global_csp() {
-        let verify_pos = HEADERS_TEXT.find("/verify.html").expect("verify block");
-        let verify_block = &HEADERS_TEXT[verify_pos..];
-        let detach = verify_block
-            .find("! Content-Security-Policy")
-            .expect("detach");
-        let csp = verify_block
-            .find("Content-Security-Policy:")
-            .expect("verify csp");
-        assert!(
-            detach < csp,
-            "verify CSP must detach the global CSP first (Workers joins duplicate headers)"
-        );
-        assert!(
-            HEADERS_TEXT.contains("X-Frame-Options: DENY"),
-            "global frame protection"
-        );
-        assert!(
-            HEADERS_TEXT.contains("Permissions-Policy:"),
-            "global permissions policy"
-        );
-    }
-
-    #[test]
     fn scanner_table() {
         let existing: HashSet<String> = [
             "index.html",
@@ -3452,6 +3359,11 @@ mod tests {
         std::fs::write(
             root.join("content/sample.md"),
             std::fs::read_to_string("content/sample.md").unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("profile.toml"),
+            "name = \"測試檔案室\"\ntagline = \"test\"\n",
         )
         .unwrap();
         std::fs::write(
@@ -3948,7 +3860,7 @@ mod tests {
             "---\r\ntitle: t\r\ndate: 2026-01-01\r\n---\r\n\r\n# Hi\r\n",
         )
         .unwrap();
-        let (title, date, body) = parse_article(&path);
+        let (title, date, body, _featured) = parse_article(&path);
         let _ = std::fs::remove_file(&path);
         assert_eq!(title, "t");
         assert_eq!(date, "2026-01-01");

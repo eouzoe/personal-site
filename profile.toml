@@ -1,0 +1,6 @@
+name = "個人檔案室"
+tagline = "靜態文字，雜湊綁定。"
+
+[[links]]
+label = "GitHub"
+url = "https://github.com/eouzoe"

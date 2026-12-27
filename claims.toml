@@ -51,7 +51,7 @@ residual = "Signature check exercised in sign_replaces_stale_sig_and_verifies"
 [[claim]]
 id = "merkle-inclusion"
 cmd = "cargo test check_e2e_tamper_matrix"
-residual = "Root recomputation and per-page proof exercised in tamper matrix"
+residual = "Root recomputation and per-page proof exercised in tamper matrix; browser WASM verifier tested separately"
 
 [[claim]]
 id = "wasm-verifier"

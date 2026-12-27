@@ -144,7 +144,7 @@ jobs:
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
         run: nix-shell dev-shell.nix --run 'cargo test --locked --manifest-path display/Cargo.toml -p display-core'
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
-        run: nix-shell dev-shell.nix --run 'python3 display/build_demo.py && cargo test --manifest-path display/Cargo.toml -p verify-wasm'
+        run: nix-shell dev-shell.nix --run 'python3 display/build_demo.py && python3 display/build_verify.py && cargo test --manifest-path display/Cargo.toml -p verify-wasm'
       - if: steps.changes.outputs.display == 'true' || github.ref_name == 'main'
         run: |
           python3 - <<'PYEOF'
